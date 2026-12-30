@@ -9,7 +9,7 @@ const UNREADABLE_OPERATION =
 export const UNREADABLE_ITEM =
   "Aurral can't read what it planned for this file, so it left the file as it is. Run it again.";
 
-const operationKindSchema = v.picklist(["ingest", "cleanup"]);
+const operationKindSchema = v.picklist(["ingest", "cleanup", "fix"]);
 
 const ingestOptionsSchema = v.looseObject({
   sourcePath: v.string(),
@@ -18,6 +18,9 @@ const ingestOptionsSchema = v.looseObject({
   fillTags: v.optional(v.boolean(), false),
 });
 
+export const FIX_SCOPES = ["unidentified", "all"] as const;
+const fixOptionsSchema = v.looseObject({ scope: v.picklist(FIX_SCOPES) });
+
 const summarySchema = v.looseObject({
   listed: v.optional(v.boolean()),
   finished: v.optional(v.boolean()),
@@ -25,9 +28,27 @@ const summarySchema = v.looseObject({
   doubles: v.optional(v.string()),
   removingSources: v.optional(v.nullable(v.number())),
   cursor: v.optional(v.looseObject({ next: v.number(), albumIds: v.array(v.number()) })),
+  songs: v.optional(
+    v.looseObject({
+      next: v.number(),
+      total: v.number(),
+      ids: v.array(v.number()),
+      failures: v.optional(v.number()),
+    }),
+  ),
+  stopped: v.optional(v.nullable(v.string())),
+  undoing: v.optional(v.nullable(v.number())),
   unchanged: v.optional(v.number()),
   dismissed: v.optional(v.boolean()),
 });
+
+const tagValueSchema = v.union([
+  v.string(),
+  v.number(),
+  v.boolean(),
+  v.array(v.string()),
+  v.null(),
+]);
 
 const itemDetailsSchema = v.looseObject({
   title: v.optional(v.string(), ""),
@@ -37,6 +58,12 @@ const itemDetailsSchema = v.looseObject({
     v.record(v.string(), v.union([v.string(), v.number(), v.array(v.string()), v.null()])),
   ),
   tagFields: v.optional(v.array(v.string())),
+  approved: v.optional(v.boolean()),
+  before: v.optional(v.record(v.string(), tagValueSchema)),
+  changes: v.optional(
+    v.array(v.looseObject({ field: v.string(), before: v.string(), after: v.string() })),
+  ),
+  sameAlbum: v.optional(v.boolean()),
   albumId: v.optional(v.nullable(v.number()), null),
   sidecars: v.optional(v.array(v.string())),
   art: v.optional(v.array(v.string())),
@@ -52,6 +79,7 @@ const itemDetailsSchema = v.looseObject({
 export type LibraryFileOperation = NonNullable<ReturnType<typeof toOperation>>;
 export type IngestOperation = Extract<LibraryFileOperation, { kind: "ingest" }>;
 export type CleanupOperation = Extract<LibraryFileOperation, { kind: "cleanup" }>;
+export type FixOperation = Extract<LibraryFileOperation, { kind: "fix" }>;
 
 const operationFields = (row: LibraryFileOperationsRow) => ({
   id: row.id,
@@ -69,6 +97,10 @@ const toOperation = (row: LibraryFileOperationsRow | undefined) => {
   if (!summary) return undefined;
   const operation = { ...operationFields(row), summary };
   if (row.kind === "cleanup") return { ...operation, kind: "cleanup" as const, options: {} };
+  if (row.kind === "fix") {
+    const options = dbHelpers.readJSON(fixOptionsSchema, row.options_json, source);
+    return options ? { ...operation, kind: "fix" as const, options } : undefined;
+  }
   if (row.kind !== "ingest") return undefined;
   const options = dbHelpers.readJSON(ingestOptionsSchema, row.options_json, source);
   return options ? { ...operation, kind: "ingest" as const, options } : undefined;
@@ -131,17 +163,52 @@ export function getActiveLibraryFileOperation() {
   return toStatus(activeOperationRow());
 }
 
-export function getLatestLibraryFileOperation() {
-  const latest = toStatus(
-    activeOperationRow() ||
-      db
-        .prepare<[], LibraryFileOperationsRow>(
-          "SELECT * FROM library_file_operations ORDER BY id DESC LIMIT 1",
-        )
-        .get(),
-  );
+const undismissed = (latest: LibraryFileStatus | undefined) => {
   const finished = latest && !ACTIVE_OPERATION_STATUSES.includes(latest.status);
   return finished && latest.summary.dismissed ? undefined : latest;
+};
+
+// A list of fixes can wait for days to be reviewed, so it never hides the
+// last ingest or clean up.
+export function getLatestLibraryFileOperation() {
+  return undismissed(
+    toStatus(
+      activeOperationRow() ||
+        db
+          .prepare<[], LibraryFileOperationsRow>(
+            "SELECT * FROM library_file_operations WHERE kind != 'fix' ORDER BY id DESC LIMIT 1",
+          )
+          .get(),
+    ),
+  );
+}
+
+// The last fixes that can still be undone after a newer check.
+export function getEarlierSongFix(latestId = 0) {
+  return toStatus(
+    db
+      .prepare<[number], LibraryFileOperationsRow>(
+        `SELECT * FROM library_file_operations AS operation
+         WHERE kind = 'fix' AND id < ? AND EXISTS (
+           SELECT 1 FROM library_file_operation_items
+           WHERE operation_id = operation.id AND status = 'done'
+         )
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(latestId),
+  );
+}
+
+export function getLatestSongFix() {
+  return undismissed(
+    toStatus(
+      db
+        .prepare<[], LibraryFileOperationsRow>(
+          "SELECT * FROM library_file_operations WHERE kind = 'fix' ORDER BY id DESC LIMIT 1",
+        )
+        .get(),
+    ),
+  );
 }
 
 export class OperationConflictError extends Error {
@@ -292,7 +359,13 @@ export function listLibraryFileOperationItems(
     statuses = null,
     offset = 0,
     limit = 100,
-  }: { statuses?: string[] | null; offset?: number; limit?: number } = {},
+    newestFirst = false,
+  }: {
+    statuses?: string[] | null;
+    offset?: number;
+    limit?: number;
+    newestFirst?: boolean;
+  } = {},
 ) {
   const activeStatuses = Array.isArray(statuses) && statuses.length ? statuses : [];
   const filter = activeStatuses.length
@@ -302,7 +375,7 @@ export function listLibraryFileOperationItems(
     .prepare<(string | number)[], LibraryFileOperationItemsRow>(
       `SELECT * FROM library_file_operation_items
      WHERE operation_id = ? ${filter}
-     ORDER BY position LIMIT ? OFFSET ?`,
+     ORDER BY position ${newestFirst ? "DESC" : ""} LIMIT ? OFFSET ?`,
     )
     .all(Number(id), ...activeStatuses, Number(limit), Number(offset))
     .map(toItem);
@@ -396,6 +469,102 @@ export function countRemovableDuplicates(id: string | number) {
      FROM library_file_operation_items WHERE operation_id = ? AND status = 'duplicate'`,
     )
     .get(Number(id));
+}
+
+// Undefined positions stand for the whole group.
+export function approveSongFixes(
+  id: number,
+  { status, positions, approved }: { status: string; positions?: number[]; approved: boolean },
+) {
+  const chosen = positions ? "AND position IN (SELECT value FROM json_each(?))" : "";
+  return db
+    .prepare<(string | number)[]>(
+      `UPDATE library_file_operation_items
+       SET details_json = json_set(details_json, '$.approved', json(?)), updated_at = ?
+       WHERE operation_id = ? AND status = ? ${chosen}`,
+    )
+    .run(
+      approved ? "true" : "false",
+      Date.now(),
+      id,
+      status,
+      ...(positions ? [JSON.stringify(positions)] : []),
+    ).changes;
+}
+
+export function countApprovedSongFixes(id: number) {
+  const counts: Record<string, number> = {};
+  for (const row of db
+    .prepare<[number], { status: string; count: number }>(
+      `SELECT status, COUNT(*) AS count FROM library_file_operation_items
+       WHERE operation_id = ? AND status IN ('proposed', 'uncertain')
+         AND json_extract(details_json, '$.approved') = 1
+       GROUP BY status`,
+    )
+    .all(id))
+    counts[row.status] = row.count;
+  return counts;
+}
+
+function assertNothingRuns() {
+  const active = getActiveLibraryFileOperation();
+  if (active) throw new OperationConflictError(active);
+}
+
+// Only the songs the user approved are changed. The rest of the list closes.
+export function runApprovedSongFixes(id: number) {
+  return db
+    .transaction(() => {
+      assertNothingRuns();
+      const started = db
+        .prepare(
+          `UPDATE library_file_operation_items SET status = 'pending', updated_at = ?
+           WHERE operation_id = ? AND status IN ('proposed', 'uncertain')
+             AND json_extract(details_json, '$.approved') = 1`,
+        )
+        .run(Date.now(), id).changes;
+      if (!started) return 0;
+      db.prepare(
+        `UPDATE library_file_operation_items SET status = 'kept', updated_at = ?
+         WHERE operation_id = ? AND status IN ('proposed', 'uncertain')`,
+      ).run(Date.now(), id);
+      updateLibraryFileOperation(id, { status: "running", summary: { finished: false } });
+      return started;
+    })
+    .immediate();
+}
+
+export function reopenToUndoSongFixes(id: number) {
+  return db
+    .transaction(() => {
+      assertNothingRuns();
+      settleUnreachedSongFixes(id);
+      const undoing = db
+        .prepare(
+          `UPDATE library_file_operation_items
+           SET status = 'pending', details_json = json_set(details_json, '$.action', 'undo'), updated_at = ?
+           WHERE operation_id = ? AND status = 'done'`,
+        )
+        .run(Date.now(), id).changes;
+      if (!undoing) return 0;
+      updateLibraryFileOperation(id, {
+        status: "running",
+        summary: { finished: false, undoing },
+      });
+      return undoing;
+    })
+    .immediate();
+}
+
+// A stopped run leaves songs it never reached as they were: still fixed when
+// it was undoing, still unfixed when it was fixing.
+export function settleUnreachedSongFixes(id: number) {
+  db.prepare(
+    `UPDATE library_file_operation_items
+     SET status = CASE json_extract(details_json, '$.action') WHEN 'undo' THEN 'done' ELSE 'kept' END,
+       updated_at = ?
+     WHERE operation_id = ? AND status = 'pending'`,
+  ).run(Date.now(), id);
 }
 
 export function dismissLibraryFileOperation(id: string | number) {

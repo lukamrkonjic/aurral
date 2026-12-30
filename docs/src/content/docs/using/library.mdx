@@ -113,3 +113,22 @@ Check the import summary for skipped files and duplicates. If you see **Remove s
 ## Clean up the Library
 
 If you dropped files directly into your Library folder by hand, run **Settings > Library > Clean up Library**. Aurral organizes them into `Artist/Album/07 - Title`, fills in missing MusicBrainz tags, separates same-named albums by year, and flags duplicate copies so you can keep the higher-quality file. Favorites, play counts, and playlists follow each file automatically. Read-only folders are never touched.
+
+## Fix songs with wrong or missing details
+
+Clean up trusts the tags a file already has. When those are wrong or missing, run **Settings > Library > Fix songs**. Aurral recognizes each song by its sound with [AcoustID](https://acoustid.org/), looks it up in MusicBrainz, and lists what it would change.
+
+1. Register a free [AcoustID application key](https://acoustid.org/new-application) and set it as [`ACOUSTID_API_KEY`](/admin/environment/#song-recognition). From 1 January 2027 AcoustID also asks for your own [user key](https://acoustid.org/api-key), set as `ACOUSTID_USER_KEY`.
+2. Choose **Not identified yet** or **Every song**, then **Check songs**. Checking changes nothing. You can stop it and keep what it found.
+3. Review the list. **Ready to fix** holds songs whose sound and tags agree, already ticked. **Check these first** holds songs with a doubt, such as tags that name another song. Tick the ones that are right.
+4. Choose **Fix songs**. Aurral replaces the tags, renames the files, and moves them to their album's folder.
+
+A song stays on its current album when MusicBrainz lists it there. Otherwise it goes to its artist's own album before an EP, single, soundtrack or compilation. Genres you already have stay as they are. When another file already has a song's name, the file gets its tags and keeps its own name.
+
+**Undo** puts back the old tags and file names. Songs you changed after the fix stay as they are.
+
+AcoustID receives a fingerprint of the sound and the song's length. Your files and their names stay on your server.
+
+## Find low-bitrate songs
+
+**Settings > Library > Low-bitrate songs** lists the lossy files in your Library below a bitrate you choose, lowest first. Files with a variable bitrate show their average, so a good one can still be below 320 kbps. The page lists songs and does not replace them.

@@ -483,7 +483,7 @@ const LINK_FALLBACK = new Set<string | undefined>([
   "EXDEV",
 ]);
 
-async function renameLibraryFile(from: string, to: string) {
+export async function renameLibraryFile(from: string, to: string) {
   await fs.mkdir(path.dirname(to), { recursive: true });
   const outcome = await withExclusivePublish(async () => {
     try {
@@ -527,6 +527,13 @@ async function renameLibraryFile(from: string, to: string) {
 export function createCleanupContext() {
   return { rescan: new Set<string>() };
 }
+
+// Clean up fills empty tags. A reviewed fix replaces wrong ones too.
+type ChangeOptions = { replaceTags: boolean; runAgain: string };
+const CLEANUP_CHANGES: ChangeOptions = {
+  replaceTags: false,
+  runAgain: "Run Clean up Library again.",
+};
 
 function requireTargetPath(item: LibraryFileItem) {
   if (item.targetPath === null)
@@ -628,6 +635,7 @@ async function locateCleanupSourceFile(
   item: LibraryFileItem,
   details: CleanupDetails,
   actions: string[],
+  runAgain: string,
 ): Promise<
   | { ok: true; current: string }
   | { ok: false; result: { status: string; reason: string; details: CleanupDetails } }
@@ -657,7 +665,7 @@ async function locateCleanupSourceFile(
       ok: false,
       result: {
         status: "skipped",
-        reason: "The file changed while Aurral was checking it. Run Clean up Library again.",
+        reason: `The file changed while Aurral was checking it. ${runAgain}`,
         details,
       },
     };
@@ -699,11 +707,16 @@ async function applyCleanupTagSteps(
   details: CleanupDetails,
   context: CleanupApplyContext,
   save: () => void,
+  replaceTags: boolean,
 ) {
   if (!actions.includes("tags")) return null;
   if (details.results.tags !== "done") {
     try {
-      await writeAudioTags(current, details.tags, { fillOnly: true });
+      await writeAudioTags(
+        current,
+        details.tags,
+        replaceTags ? { unresolvedEdition: true } : { fillOnly: true },
+      );
     } catch (error) {
       details.results.tags = "failed";
       return {
@@ -718,7 +731,7 @@ async function applyCleanupTagSteps(
     save();
   }
   if (details.results.reindex !== "done") {
-    await adoptLibraryFileIdentity(current).then(
+    await adoptLibraryFileIdentity(current, { leavesOthers: replaceTags }).then(
       () => {
         details.results.reindex = "done";
         save();
@@ -738,6 +751,7 @@ async function applyCleanupMutations(
   details: CleanupDetails,
   context: CleanupApplyContext,
   save: () => void,
+  replaceTags: boolean,
 ) {
   let current = initialCurrent;
   // Tags give the file a new inode, so a name that already links to it is
@@ -747,7 +761,14 @@ async function applyCleanupMutations(
     if (renamed.error) return renamed.error;
     current = renamed.current;
   }
-  const tagError = await applyCleanupTagSteps(current, actions, details, context, save);
+  const tagError = await applyCleanupTagSteps(
+    current,
+    actions,
+    details,
+    context,
+    save,
+    replaceTags,
+  );
   if (tagError) return tagError;
   if (renameTarget !== null && details.results.rename !== "done") {
     const renamed = await performCleanupRename(current, renameTarget, details, save);
@@ -762,10 +783,19 @@ export async function applyCleanupItem(
   context: CleanupApplyContext,
 ) {
   if (item.details.action === "remove-source") return removeDuplicate(item);
+  return applyFileChanges(operation.id, item, context, CLEANUP_CHANGES);
+}
+
+export async function applyFileChanges(
+  operationId: number,
+  item: LibraryFileItem,
+  context: CleanupApplyContext,
+  { replaceTags, runAgain }: ChangeOptions,
+) {
   const details: CleanupDetails = { ...item.details, results: { ...(item.details.results || {}) } };
   const actions = details.actions || [];
-  const save = () => updateLibraryFileOperationItem(operation.id, item.position, { details });
-  const located = await locateCleanupSourceFile(item, details, actions);
+  const save = () => updateLibraryFileOperationItem(operationId, item.position, { details });
+  const located = await locateCleanupSourceFile(item, details, actions, runAgain);
   if (!located.ok) return located.result;
   const renaming = actions.includes("rename") && details.results.rename !== "done";
   const renameTarget = renaming ? requireTargetPath(item) : null;
@@ -775,7 +805,15 @@ export async function applyCleanupItem(
   ) {
     return { status: "skipped", reason: LINKED_FOLDER_REASON, details };
   }
-  return applyCleanupMutations(located.current, renameTarget, actions, details, context, save);
+  return applyCleanupMutations(
+    located.current,
+    renameTarget,
+    actions,
+    details,
+    context,
+    save,
+    replaceTags,
+  );
 }
 
 const holdsAudio = async (directory: string) =>
@@ -783,7 +821,7 @@ const holdsAudio = async (directory: string) =>
     (entry) => entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()),
   );
 
-async function moveAlbumImages(fromDirectory: string, toDirectory: string) {
+export async function moveAlbumImages(fromDirectory: string, toDirectory: string) {
   const entries = await fs.readdir(fromDirectory, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (!entry.isFile() || !ALBUM_IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))

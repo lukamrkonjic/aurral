@@ -67,6 +67,7 @@ const namesId = (ids: ReadonlySet<string> | null, id: unknown) =>
 const listsLibraryState = ([scope, kind, id]: readonly unknown[]) => {
   if (scope === "search") return true;
   if (scope === "playlists") return kind === "status";
+  if (scope === "library-files") return kind === "fix" || kind === "low-bitrate";
   if (scope !== "discovery") return false;
   return kind === "trending" || kind === "home" || (kind === "playlists" && id === "playlist");
 };

@@ -14,8 +14,10 @@ import {
   validateIngestOptions,
 } from "./ingest.ts";
 import { applyCleanupItem, createCleanupContext, finishCleanup, planCleanup } from "./cleanup.ts";
+import { applySongFix, finishSongFix, planSongFix } from "./songFix.ts";
 import {
   UNREADABLE_ITEM,
+  countApprovedSongFixes,
   countLibraryFileOperationItems,
   countRemovableDuplicates,
   createLibraryFileOperation,
@@ -26,6 +28,8 @@ import {
   listLibraryFileOperationItems,
   listUnfinishedLibraryFileOperationIds,
   reopenToRemoveDuplicates,
+  reopenToUndoSongFixes,
+  runApprovedSongFixes,
   transitionLibraryFileOperation,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
@@ -71,6 +75,22 @@ export async function startCleanup() {
   return operation;
 }
 
+export async function startSongFix(scope: "unidentified" | "all") {
+  const operation = createLibraryFileOperation({ kind: "fix", options: { scope } });
+  if (operation) await enqueue(operation.id);
+  return operation;
+}
+
+export async function applyApprovedSongFixes(id: number) {
+  if (runApprovedSongFixes(id)) await enqueue(id);
+  return getLibraryFileOperation(id);
+}
+
+export async function undoSongFixes(id: number) {
+  if (reopenToUndoSongFixes(id)) await enqueue(id);
+  return getLibraryFileOperation(id);
+}
+
 const UNFINISHED_REASONS = {
   ingest: "The ingest stopped before Aurral got to this file. Ingest the folder again to file it.",
   cleanup: "Clean up stopped before Aurral got to this file. Run Clean up Library again.",
@@ -80,8 +100,10 @@ const UNFINISHED_REASONS = {
 // keeps the extra copies of a track, until the user asks to remove them.
 const removesDuplicates = (
   operation: LibraryFileStatus | undefined,
-): operation is LibraryFileOperation =>
-  operation?.options != null && (operation.kind === "cleanup" || operation.options.mode === "move");
+): operation is Exclude<LibraryFileOperation, { kind: "fix" }> =>
+  operation?.options != null &&
+  (operation.kind === "cleanup" ||
+    (operation.kind === "ingest" && operation.options.mode === "move"));
 
 export async function removeDuplicateFiles(id: number) {
   const operation = getLibraryFileOperation(id);
@@ -93,6 +115,14 @@ export async function removeDuplicateFiles(id: number) {
 }
 
 export function cancelLibraryFileOperation(id: number) {
+  // What a check found before it was stopped can still be reviewed.
+  if (
+    getLibraryFileOperation(id)?.kind === "fix" &&
+    transitionLibraryFileOperation(id, ["planning"], reviewOrComplete(id))
+  ) {
+    updateLibraryFileOperation(id, { summary: { stopped: "You stopped the check." } });
+    return true;
+  }
   return transitionLibraryFileOperation(id, ["planning", "running"], "cancelled");
 }
 
@@ -100,11 +130,27 @@ export async function resumeLibraryFileOperations() {
   for (const id of listUnfinishedLibraryFileOperationIds()) await enqueue(id);
 }
 
-const plan = (operation: LibraryFileOperation, deadline: number) =>
-  operation.kind === "ingest" ? planIngest(operation, deadline) : planCleanup(operation, deadline);
+function reviewOrComplete(id: number) {
+  const counts = countLibraryFileOperationItems(id);
+  return counts.proposed || counts.uncertain ? "review" : "complete";
+}
 
-const finishWork = (operation: LibraryFileOperation) =>
-  operation.kind === "ingest" ? finishIngest(operation) : finishCleanup(operation);
+function plan(operation: LibraryFileOperation, deadline: number) {
+  if (operation.kind === "ingest") return planIngest(operation, deadline);
+  if (operation.kind === "fix") return planSongFix(operation, deadline);
+  return planCleanup(operation, deadline);
+}
+
+function finishWork(operation: LibraryFileOperation) {
+  if (operation.kind === "ingest") return finishIngest(operation);
+  if (operation.kind === "fix") return finishSongFix(operation);
+  return finishCleanup(operation);
+}
+
+function statusAfterPlanning(operation: LibraryFileOperation) {
+  if (operation.kind === "fix") return reviewOrComplete(operation.id);
+  return countLibraryFileOperationItems(operation.id).pending ? "running" : "complete";
+}
 
 function assertFiled(item: LibraryFileItem): asserts item is FiledItem {
   if (item.targetPath === null) throw new TypeError("Ingest item has no target path");
@@ -138,6 +184,9 @@ function itemApplier(operation: LibraryFileOperation) {
     };
   }
   const context = createCleanupContext();
+  if (operation.kind === "fix") {
+    return { context, apply: (item: LibraryFileItem) => applySongFix(operation, item, context) };
+  }
   return { context, apply: (item: LibraryFileItem) => applyCleanupItem(operation, item, context) };
 }
 
@@ -164,6 +213,7 @@ async function applyBatch(operation: LibraryFileOperation, deadline: number) {
     const batch = listLibraryFileOperationItems(operation.id, {
       statuses: ["pending"],
       limit: BATCH,
+      newestFirst: Boolean(operation.summary.undoing),
     });
     if (!batch.length) break;
     for (const item of batch) {
@@ -185,9 +235,9 @@ async function applyBatch(operation: LibraryFileOperation, deadline: number) {
 async function executeOperationSlice(operation: LibraryFileOperation, deadline: number) {
   if (operation.status === "planning") {
     if (!(await plan(operation, deadline))) return { done: false };
-    const next = countLibraryFileOperationItems(operation.id).pending ? "running" : "complete";
+    const next = statusAfterPlanning(operation);
     transitionLibraryFileOperation(operation.id, ["planning"], next);
-    return { done: next === "complete" };
+    return { done: next !== "running" };
   }
   if (operation.status === "cancelled") {
     await finish(operation, "cancelled");
@@ -248,6 +298,16 @@ const relative = (root: string, filePath: string | null | undefined) => {
   return value && !value.startsWith("..") && !path.isAbsolute(value) ? value : filePath;
 };
 
+function describeFixProgress(operation: LibraryFileStatus, counts: Record<string, number>) {
+  const { songs, undoing } = operation.summary;
+  if (operation.status !== "running") {
+    return { done: songs?.next ?? 0, total: songs?.total ?? 0, unit: "files" };
+  }
+  const left = counts.pending || 0;
+  const total = undoing || (counts.done || 0) + left;
+  return { done: total - left, total, unit: "files" };
+}
+
 function describeOperationProgress(
   operation: LibraryFileStatus,
   counts: Record<string, number>,
@@ -255,6 +315,7 @@ function describeOperationProgress(
   cursor: LibraryFileStatus["summary"]["cursor"],
   removing: number | false | null | undefined,
 ) {
+  if (operation.kind === "fix") return describeFixProgress(operation, counts);
   if (operation.status === "planning") {
     if (operation.kind === "cleanup") {
       return { done: cursor?.next || 0, total: cursor?.albumIds.length || 0, unit: "albums" };
@@ -271,7 +332,7 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
   if (!operation) return null;
   const counts = countLibraryFileOperationItems(operation.id);
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const { cursor, finished: _finished, ...summary } = operation.summary;
+  const { cursor, songs: _songs, finished: _finished, ...summary } = operation.summary;
   const removing = operation.status === "running" && summary.removingSources;
   return {
     ...operation,
@@ -279,6 +340,7 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
     counts,
     progress: describeOperationProgress(operation, counts, total, cursor, removing),
     sources: removesDuplicates(operation) ? countRemovableDuplicates(operation.id) : null,
+    approved: operation.status === "review" ? countApprovedSongFixes(operation.id) : null,
   };
 }
 
@@ -297,6 +359,8 @@ export function describeLibraryFileOperationItems(
     actions: item.details.actions || [item.details.action].filter(Boolean),
     tagFields: item.details.tagFields || [],
     hardlinked: item.details.hardlinked === true,
+    approved: item.details.approved === true,
+    changes: item.details.changes ?? null,
     results: item.details.results || null,
   }));
 }

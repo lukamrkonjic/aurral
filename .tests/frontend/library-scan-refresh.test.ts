@@ -23,6 +23,9 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     releases: queryKeys.releaseFeed(7, "released"),
     page: queryKeys.libraryPage({}),
     view: queryKeys.libraryView({}),
+    songFixer: ["library-files", "fix"],
+    lowBitrate: ["library-files", "low-bitrate", 320, 0, 50],
+    fileOperation: ["library-files", "operation", 1],
   };
   const stale = () =>
     Object.entries(keys)
@@ -50,9 +53,11 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "details",
     "discovery",
     "lookupBatch",
+    "lowBitrate",
     "playlist",
     "releases",
     "search",
+    "songFixer",
     "trending",
     "view",
   ]);
@@ -72,19 +77,21 @@ test("a scan refreshes only the queries of the albums and artists it names", asy
     "details",
     "discovery",
     "lookupBatch",
+    "lowBitrate",
     "otherArtistLookup",
     "otherBatch",
     "otherDetails",
     "playlist",
     "releases",
     "search",
+    "songFixer",
     "trending",
     "view",
   ]);
 
   fill();
   handleScanMessage({ channel: "library", timestamp: 0, type: "library_scan_completed" } as never);
-  assert.equal(stale().length, 14, "a message without lists, from an older server, refreshes all");
+  assert.equal(stale().length, 16, "a message without lists, from an older server, refreshes all");
 });
 
 const readyTrack = {

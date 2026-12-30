@@ -12,6 +12,7 @@ import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
 import {
   ACTIVE_LIBRARY_FILE_STATUSES,
   libraryFilesQueryKey,
+  refreshLibraryFiles,
 } from "../../../hooks/useLibraryFileOperation.ts";
 import { SettingsActions, SettingsRow } from "../SettingsLayout";
 import "./LibraryFileOperation.css";
@@ -25,6 +26,7 @@ type Group = {
   label: string;
   statuses: string[];
   about?: ReactNode;
+  reasons?: boolean;
 };
 
 const SKIPPED: Group = { id: "skipped", label: "Skipped", statuses: ["skipped", "conflict"] };
@@ -54,6 +56,28 @@ const GROUPS = {
     SKIPPED,
     FAILED,
   ],
+  fix: [
+    {
+      id: "proposed",
+      label: "Ready to fix",
+      statuses: ["proposed"],
+      about: "The sound and the current tags agree.",
+      reasons: true,
+    },
+    {
+      id: "uncertain",
+      label: "Check these first",
+      statuses: ["uncertain"],
+      about: "Tick the ones that are right.",
+      reasons: true,
+    },
+    { id: "done", label: "Fixed", statuses: ["done"] },
+    { id: "undone", label: "Put back", statuses: ["undone"], reasons: true },
+    { id: "kept", label: "Left as they were", statuses: ["kept"], reasons: true },
+    { id: "unmatched", label: "Not recognized", statuses: ["unmatched"] },
+    SKIPPED,
+    FAILED,
+  ],
 } satisfies Record<string, Group[]>;
 
 const RUNNING = { move: "Moving files", copy: "Copying files", hardlink: "Linking files" };
@@ -66,6 +90,8 @@ type FileOperationBase = {
     removingSources?: number | null;
     monitor?: string;
     doubles?: string;
+    stopped?: string | null;
+    undoing?: number | null;
   };
   counts: Record<string, number>;
   progress: { done: number; total: number };
@@ -83,6 +109,10 @@ type FileOperation =
   | (FileOperationBase & {
       kind: "cleanup";
       options: { mode?: undefined } | null;
+    })
+  | (FileOperationBase & {
+      kind: "fix";
+      options: { scope: string } | null;
     });
 
 type LibraryFileOperationItem = {
@@ -91,10 +121,13 @@ type LibraryFileOperationItem = {
   reason?: string | null;
   source: string;
   target: string | null;
+  approved: boolean;
+  changes: { field: string; before: string; after: string }[] | null;
 };
 
 const count = (value: number) => value.toLocaleString();
-const plural = (value: number, word: string) => `${count(value)} ${word}${value === 1 ? "" : "s"}`;
+export const plural = (value: number, word: string) =>
+  `${count(value)} ${word}${value === 1 ? "" : "s"}`;
 const duplicateCopies = (value: number) =>
   `${count(value)} duplicate ${value === 1 ? "copy" : "copies"}`;
 
@@ -122,6 +155,10 @@ const errorText = (error: unknown, fallback: string) =>
   getApiErrorText(error, "message") || asApiError(error)?.message || fallback;
 
 function describeRunning(operation: FileOperation) {
+  if (operation.kind === "fix") {
+    if (operation.status === "planning") return "Listening to songs";
+    return operation.summary.undoing ? "Putting songs back" : "Fixing songs";
+  }
   if (operation.summary.removingSources)
     return operation.kind === "ingest" ? "Removing source files" : "Removing duplicates";
   if (operation.status === "planning") return "Checking files";
@@ -129,7 +166,20 @@ function describeRunning(operation: FileOperation) {
   return (operation.options && RUNNING[operation.options.mode]) || "Filing files";
 }
 
+function describeFix({ counts, summary }: FileOperation) {
+  const parts = [
+    counts.proposed && `${count(counts.proposed)} ready to fix`,
+    counts.uncertain && `${count(counts.uncertain)} to check first`,
+    counts.done && `Fixed ${plural(counts.done, "song")}`,
+    counts.undone && `Put back ${plural(counts.undone, "song")}`,
+    summary.unchanged && `${count(summary.unchanged)} already right`,
+  ];
+  const result = parts.filter(Boolean).join(" · ") || "Found nothing to fix.";
+  return [summary.stopped, result].filter(Boolean).join(" ");
+}
+
 function describeResult(operation: FileOperation) {
+  if (operation.kind === "fix") return describeFix(operation);
   const done = Number(operation.counts.done || 0);
   const parts =
     operation.kind === "ingest"
@@ -149,6 +199,7 @@ function describeFinished(operation: FileOperation) {
   const day = DAY.format(operation.finishedAt || operation.updatedAt);
   if (operation.status === "failed") return `Stopped on ${day}`;
   if (operation.status === "cancelled") return `Stopped ${day}`;
+  if (operation.status === "review") return `Checked ${day}`;
   return `${operation.kind === "ingest" ? "Last import" : "Last run"} ${day}`;
 }
 
@@ -181,15 +232,39 @@ function Reason({ text }: { text: string }) {
   );
 }
 
+function ItemChanges({ changes }: { changes: LibraryFileOperationItem["changes"] }) {
+  if (!changes?.length) return null;
+  return (
+    <dl className="library-file-op__changes">
+      {changes.map(({ field, before, after }) => (
+        <div key={field} className="library-file-op__change">
+          <dt>{field}</dt>
+          <dd>
+            {before ? (
+              <>
+                <del>{before}</del>
+                <ArrowRight className="artist-icon-xs" aria-label="to" />
+              </>
+            ) : null}
+            <span>{after}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function OperationItem({
   item,
   showReason,
+  choice,
 }: {
   item: LibraryFileOperationItem;
   showReason: boolean;
+  choice?: ReactNode;
 }) {
-  return (
-    <li className="library-file-op__item">
+  const details = (
+    <>
       <div className="library-file-op__paths">
         <code>{item.source}</code>
         {item.target && item.target !== item.source ? (
@@ -200,6 +275,16 @@ function OperationItem({
         ) : null}
       </div>
       {showReason && item.reason ? <Reason text={item.reason} /> : null}
+      <ItemChanges changes={item.changes} />
+    </>
+  );
+  if (!choice) return <li className="library-file-op__item">{details}</li>;
+  return (
+    <li>
+      <label className="artist-checkbox-label library-file-op__choice">
+        {choice}
+        <div className="library-file-op__item">{details}</div>
+      </label>
     </li>
   );
 }
@@ -208,10 +293,12 @@ function ReviewDialogBody({
   items,
   shown,
   showReason,
+  choose,
 }: {
   items: { isError: boolean; isPending: boolean };
   shown: LibraryFileOperationItem[];
   showReason: boolean;
+  choose: ReturnType<typeof useApproval>;
 }) {
   if (items.isError) {
     return (
@@ -226,10 +313,57 @@ function ReviewDialogBody({
   return (
     <ul className="library-file-op__items">
       {shown.map((item) => (
-        <OperationItem key={item.position} item={item} showReason={showReason} />
+        <OperationItem
+          key={item.position}
+          item={item}
+          showReason={showReason}
+          choice={
+            choose.available ? (
+              <input
+                type="checkbox"
+                className="artist-checkbox"
+                checked={choose.isApproved(item)}
+                onChange={(event) => choose.approve(event.target.checked, item)}
+              />
+            ) : null
+          }
+        />
       ))}
     </ul>
   );
+}
+
+// Ticks show at once and are saved one after another. A failed save goes back
+// to what the server has.
+function useApproval(
+  operation: FileOperation,
+  group: Group,
+  showError?: (message: string) => void,
+) {
+  const [chosen, setChosen] = useState<Record<number, boolean>>({});
+  const status = group.id === "proposed" || group.id === "uncertain" ? group.id : null;
+  const approve = async (approved: boolean, item?: LibraryFileOperationItem) => {
+    if (!status) return;
+    if (item) setChosen((current) => ({ ...current, [item.position]: approved }));
+    try {
+      await parseResponse(
+        libraryFilesClient.files.operations[":id"].approval.$post({
+          param: { id: encodeURIComponent(operation.id) },
+          json: { status, approved, ...(item && { positions: [item.position] }) },
+        }),
+      );
+      await refreshLibraryFiles();
+      if (!item) setChosen({});
+    } catch (error) {
+      setChosen({});
+      showError?.(errorText(error, "Aurral could not save that choice. Try again."));
+    }
+  };
+  return {
+    available: operation.status === "review" && status !== null,
+    isApproved: (item: LibraryFileOperationItem) => chosen[item.position] ?? item.approved,
+    approve,
+  };
 }
 
 function ReviewDialog({
@@ -237,12 +371,15 @@ function ReviewDialog({
   group,
   total,
   onClose,
+  showError,
 }: {
   operation: FileOperation;
   group: Group;
   total: number;
   onClose: () => void;
+  showError?: (message: string) => void;
 }) {
+  const choose = useApproval(operation, group, showError);
   const titleId = useId();
   const { dialogRef, handleBackdropClick } = useModalDialog({ open: true, onClose });
   const [offset, setOffset] = useState(0);
@@ -291,8 +428,31 @@ function ReviewDialog({
             <X aria-hidden="true" />
           </TooltipButton>
         </div>
+        {choose.available ? (
+          <div className="library-file-op__choices">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => choose.approve(true)}
+            >
+              Tick all {count(total)}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => choose.approve(false)}
+            >
+              Untick all
+            </button>
+          </div>
+        ) : null}
         <div className="library-file-op__body">
-          <ReviewDialogBody items={items} shown={shown} showReason={!group.about} />
+          <ReviewDialogBody
+            items={items}
+            shown={shown}
+            showReason={group.reasons || !group.about}
+            choose={choose}
+          />
         </div>
         {total > PAGE_SIZE ? (
           <div className="library-file-op__pages">
@@ -351,7 +511,7 @@ function RemoveDuplicates({
   onChanged,
   showError,
 }: {
-  operation: FileOperation;
+  operation: Exclude<FileOperation, { kind: "fix" }>;
   onChanged?: () => unknown;
   showError?: (message: string) => void;
 }) {
@@ -422,47 +582,68 @@ export default function LibraryFileOperation({
       )}
       {busy
         ? null
-        : GROUPS[operation.kind].map((group) => {
-            const total = countOf(operation.counts, group.statuses);
-            if (!total) return null;
-            const removable = group.id === "duplicate" && Number(operation.sources?.removable) > 0;
-            const removed = group.id === "duplicate" ? Number(operation.sources?.removed || 0) : 0;
-            const copy = REMOVAL[operation.kind];
-            let help: string | undefined;
-            if (removable) {
-              help = copy.notes;
-            } else if (removed) {
-              help = copy.removed(removed);
-            }
-            return (
-              <SettingsRow key={group.id} label={group.label} help={help}>
-                <span className="library-file-op__count">{count(total)}</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setReviewState({ opId: operation.id, groupId: group.id })}
-                >
-                  Review
-                </button>
-                {removable ? (
-                  <RemoveDuplicates
-                    operation={operation}
-                    onChanged={onChanged}
-                    showError={showError}
-                  />
-                ) : null}
-                {reviewing === group.id ? (
-                  <ReviewDialog
-                    operation={operation}
-                    group={group}
-                    total={total}
-                    onClose={() => setReviewState(null)}
-                  />
-                ) : null}
-              </SettingsRow>
-            );
-          })}
+        : GROUPS[operation.kind].map((group) => (
+            <GroupRow
+              key={group.id}
+              operation={operation}
+              group={group}
+              reviewing={reviewing === group.id}
+              onReview={(open) =>
+                setReviewState(open ? { opId: operation.id, groupId: group.id } : null)
+              }
+              onChanged={onChanged}
+              showError={showError}
+            />
+          ))}
     </>
+  );
+}
+
+function describeDuplicates(operation: FileOperation, group: Group) {
+  if (operation.kind === "fix" || group.id !== "duplicate") return { removable: false };
+  const copy = REMOVAL[operation.kind];
+  if (Number(operation.sources?.removable) > 0) return { removable: true, help: copy.notes };
+  const removed = Number(operation.sources?.removed || 0);
+  return { removable: false, help: removed ? copy.removed(removed) : undefined };
+}
+
+function GroupRow({
+  operation,
+  group,
+  reviewing,
+  onReview,
+  onChanged,
+  showError,
+}: {
+  operation: FileOperation;
+  group: Group;
+  reviewing: boolean;
+  onReview: (open: boolean) => void;
+  onChanged?: () => unknown;
+  showError?: (message: string) => void;
+}) {
+  const total = countOf(operation.counts, group.statuses);
+  if (!total) return null;
+  const { removable, help } = describeDuplicates(operation, group);
+  return (
+    <SettingsRow label={group.label} help={help}>
+      <span className="library-file-op__count">{count(total)}</span>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReview(true)}>
+        Review
+      </button>
+      {removable && operation.kind !== "fix" ? (
+        <RemoveDuplicates operation={operation} onChanged={onChanged} showError={showError} />
+      ) : null}
+      {reviewing ? (
+        <ReviewDialog
+          operation={operation}
+          group={group}
+          total={total}
+          onClose={() => onReview(false)}
+          showError={showError}
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -508,6 +689,10 @@ function RunningRow({
   );
 }
 
+// A list still to be applied or undone stays until the user does either.
+const holdsFixes = ({ kind, status, counts }: FileOperation) =>
+  kind === "fix" && (status === "review" || Number(counts.done) > 0);
+
 function FinishedRow({
   operation,
   action,
@@ -539,14 +724,16 @@ function FinishedRow({
       }
       tone={failed ? "warning" : "default"}
     >
-      <TooltipButton
-        label="Clear"
-        className="btn btn-ghost btn-icon btn-sm"
-        disabled={clearing}
-        onClick={clear}
-      >
-        <X aria-hidden="true" />
-      </TooltipButton>
+      {holdsFixes(operation) ? null : (
+        <TooltipButton
+          label="Clear"
+          className="btn btn-ghost btn-icon btn-sm"
+          disabled={clearing}
+          onClick={clear}
+        >
+          <X aria-hidden="true" />
+        </TooltipButton>
+      )}
       {action}
     </SettingsRow>
   );

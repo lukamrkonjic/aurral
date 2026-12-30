@@ -33,6 +33,8 @@ import {
   SettingsServiceRow,
   useSettingsItem,
 } from "../SettingsLayout";
+import { LowBitratePage } from "./LowBitratePage";
+import { SongFixPage } from "./SongFixPage";
 import "./library.css";
 import { readApiError } from "../../../utils/api/errors.ts";
 
@@ -626,6 +628,8 @@ export function LibrarySection() {
       </SettingsPage>
     );
   if (item === "add-folder") return <AddReadOnlyFolder />;
+  if (item === "fix-songs" && hasFeature("songFixer")) return <SongFixPage />;
+  if (item === "low-bitrate" && hasFeature("lowBitrateFiles")) return <LowBitratePage />;
   if (item === "playlist-files")
     return (
       <SettingsPage title="Playlist files" back="Library">
@@ -639,6 +643,40 @@ export function LibrarySection() {
       </SettingsPage>
     );
   return <LibraryFileSettings item={item} />;
+}
+
+function ToolsGroup({ operation }: { operation: FileOperation | null }) {
+  const { hasFeature } = useAuth();
+  return (
+    <SettingsGroup title="Tools">
+      <SettingsServiceRow
+        to="library/import"
+        name="Import a folder"
+        status={operationRowStatus(operationForKind(operation, "ingest"))}
+      />
+      <SettingsServiceRow
+        to="library/cleanup"
+        name="Clean up Library"
+        status={operationRowStatus(operationForKind(operation, "cleanup"))}
+      />
+      {hasFeature("songFixer") ? (
+        <SettingsServiceRow
+          to="library/fix-songs"
+          name="Fix songs"
+          status={operationRowStatus(operationForKind(operation, "fix"))}
+        />
+      ) : null}
+      {hasFeature("lowBitrateFiles") ? (
+        <SettingsServiceRow to="library/low-bitrate" name="Low-bitrate songs" />
+      ) : null}
+      <SettingsServiceRow
+        to="library/playlist-files"
+        name="Playlist files"
+        status={{ label: "M3U" }}
+      />
+      <FriendLibrariesRow />
+    </SettingsGroup>
+  );
 }
 
 function LibraryFileSettings({ item }: { item: string | null }) {
@@ -666,24 +704,7 @@ function LibraryFileSettings({ item }: { item: string | null }) {
     <SettingsPage title="Library">
       <FoldersGroup />
       <MonitoringGroup />
-      <SettingsGroup title="Tools">
-        <SettingsServiceRow
-          to="library/import"
-          name="Import a folder"
-          status={operationRowStatus(operationForKind(operation, "ingest"))}
-        />
-        <SettingsServiceRow
-          to="library/cleanup"
-          name="Clean up Library"
-          status={operationRowStatus(operationForKind(operation, "cleanup"))}
-        />
-        <SettingsServiceRow
-          to="library/playlist-files"
-          name="Playlist files"
-          status={{ label: "M3U" }}
-        />
-        <FriendLibrariesRow />
-      </SettingsGroup>
+      <ToolsGroup operation={operation} />
       {files.isError ? (
         <SettingsGroup>
           <SettingsNote tone="warning">

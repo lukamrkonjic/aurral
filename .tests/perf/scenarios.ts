@@ -263,6 +263,14 @@ export const scenarios: Scenario[] = [
       "/api/friend-libraries",
     ],
   },
+  {
+    name: "song fixer and low-bitrate songs",
+    requests: () => [
+      "/api/library/files/fix",
+      "/api/library/files/low-bitrate?minimum=320",
+      "/api/library/files/low-bitrate?minimum=320&offset=50",
+    ],
+  },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   {

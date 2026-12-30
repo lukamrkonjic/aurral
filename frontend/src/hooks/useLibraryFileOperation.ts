@@ -34,6 +34,28 @@ export function useLibraryFileOperation(operationId: number | null | undefined) 
   });
 }
 
+export function useSongFixer() {
+  return useQuery({
+    queryKey: [...libraryFilesQueryKey, "fix"],
+    queryFn: () => parseResponse(libraryFilesClient.files.fix.$get()),
+    staleTime: 0,
+  });
+}
+
+export function useLowBitrateFiles(minimum: number, offset: number, limit: number) {
+  return useQuery({
+    queryKey: [...libraryFilesQueryKey, "low-bitrate", minimum, offset, limit],
+    queryFn: () =>
+      parseResponse(
+        libraryFilesClient.files["low-bitrate"].$get({
+          query: { minimum: String(minimum), offset: String(offset), limit: String(limit) },
+        }),
+      ),
+    staleTime: 0,
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function useReadOnlyFolders() {
   return useQuery({
     queryKey: [...libraryFilesQueryKey, "read-only-folders"],

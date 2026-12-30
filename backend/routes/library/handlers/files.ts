@@ -6,21 +6,30 @@ import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { checkIngestSource } from "../../../services/libraryFiles/ingest.ts";
 import {
+  applyApprovedSongFixes,
   cancelLibraryFileOperation,
   describeLibraryFileOperation,
   describeLibraryFileOperationItems,
   removeDuplicateFiles,
   startCleanup,
   startIngest,
+  startSongFix,
+  undoSongFixes,
 } from "../../../services/libraryFiles/operations.ts";
 import {
   addReadOnlyFolder,
   describeReadOnlyFolders,
   removeReadOnlyFolder,
 } from "../../../services/libraryFiles/readOnlyFolders.ts";
+import { listLowBitrateFiles } from "../../../services/libraryFiles/lowBitrate.ts";
+import { describeSongFixer } from "../../../services/libraryFiles/songFix.ts";
 import {
+  approveSongFixes,
   dismissLibraryFileOperation,
+  FIX_SCOPES,
   getLatestLibraryFileOperation,
+  getEarlierSongFix,
+  getLatestSongFix,
   getLibraryFileOperation,
   getLibraryFileOperationStatus,
   OperationConflictError,
@@ -36,6 +45,10 @@ const ITEM_STATUSES = new Set([
   "skipped",
   "unmatched",
   "failed",
+  "proposed",
+  "uncertain",
+  "kept",
+  "undone",
 ]);
 
 function sendError<E extends AppEnv>(c: Context<E>, error: unknown) {
@@ -62,6 +75,9 @@ function sendError<E extends AppEnv>(c: Context<E>, error: unknown) {
 const operationNotFound = <E extends AppEnv>(c: Context<E>) =>
   c.json({ error: "not_found", message: "Library file operation not found" }, 404);
 
+const fixNotReady = <E extends AppEnv>(c: Context<E>) =>
+  c.json({ error: "not_ready", message: "These fixes cannot be changed right now." }, 409);
+
 const folderInput = v.object({ path: v.optional(v.nullable(v.string())) });
 
 const sourceInput = v.object({ sourcePath: v.optional(v.string()) });
@@ -71,6 +87,31 @@ const ingestInput = v.object({
   mode: v.optional(v.string()),
   monitor: v.optional(v.string()),
   fillTags: v.optional(v.boolean()),
+});
+
+const fixInput = v.object({ scope: v.optional(v.picklist(FIX_SCOPES), "unidentified") });
+
+const approvalInput = v.object({
+  status: v.picklist(["proposed", "uncertain"]),
+  positions: v.optional(
+    v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(0))), v.maxLength(200)),
+  ),
+  approved: v.boolean(),
+});
+
+const wholeNumber = (lowest: number, highest: number) =>
+  v.pipe(
+    v.string(),
+    v.transform(Number),
+    v.number(),
+    v.integer(),
+    v.minValue(lowest),
+    v.maxValue(highest),
+  );
+const lowBitrateQuery = v.object({
+  minimum: v.optional(wholeNumber(1, 10_000), "320"),
+  limit: v.optional(wholeNumber(1, 200), "50"),
+  offset: v.optional(wholeNumber(0, 10_000_000), "0"),
 });
 
 const itemsQuery = v.object({
@@ -148,6 +189,81 @@ export default new Hono<AppEnv>()
     try {
       const operation = await startCleanup();
       return c.json({ operation: describeLibraryFileOperation(operation) }, 202);
+    } catch (error) {
+      return sendError(c, error);
+    }
+  })
+  .get(
+    "/files/low-bitrate",
+    requireAuth,
+    requireAdmin,
+    noCache,
+    validate("query", lowBitrateQuery),
+    (c) => c.json(listLowBitrateFiles(c.req.valid("query")), 200),
+  )
+  .get("/files/fix", requireAuth, requireAdmin, noCache, (c) => {
+    const latest = getLatestSongFix();
+    return c.json(
+      {
+        ...describeSongFixer(),
+        operation: describeLibraryFileOperation(latest),
+        earlier: describeLibraryFileOperation(getEarlierSongFix(latest?.id)),
+      },
+      200,
+    );
+  })
+  .post("/files/fix", requireAuth, requireAdmin, validate("json", fixInput), async (c) => {
+    if (!describeSongFixer().keys.app) {
+      return c.json(
+        { error: "acoustid_key_missing", message: "Add an AcoustID application key first." },
+        400,
+      );
+    }
+    try {
+      const operation = await startSongFix(c.req.valid("json").scope);
+      return c.json({ operation: describeLibraryFileOperation(operation) }, 202);
+    } catch (error) {
+      return sendError(c, error);
+    }
+  })
+  .post(
+    "/files/operations/:id/approval",
+    requireAuth,
+    requireAdmin,
+    validate("json", approvalInput),
+    (c) => {
+      const operation = getLibraryFileOperation(c.req.param("id"));
+      if (operation?.kind !== "fix") return operationNotFound(c);
+      if (operation.status !== "review") return fixNotReady(c);
+      approveSongFixes(operation.id, c.req.valid("json"));
+      return c.json(
+        { operation: describeLibraryFileOperation(getLibraryFileOperation(operation.id)) },
+        200,
+      );
+    },
+  )
+  .post("/files/operations/:id/apply", requireAuth, requireAdmin, async (c) => {
+    const operation = getLibraryFileOperation(c.req.param("id"));
+    if (operation?.kind !== "fix") return operationNotFound(c);
+    if (operation.status !== "review") return fixNotReady(c);
+    try {
+      return c.json(
+        { operation: describeLibraryFileOperation(await applyApprovedSongFixes(operation.id)) },
+        200,
+      );
+    } catch (error) {
+      return sendError(c, error);
+    }
+  })
+  .post("/files/operations/:id/undo", requireAuth, requireAdmin, async (c) => {
+    const operation = getLibraryFileOperation(c.req.param("id"));
+    if (operation?.kind !== "fix") return operationNotFound(c);
+    if (operation.status !== "failed" && !operation.summary.finished) return fixNotReady(c);
+    try {
+      return c.json(
+        { operation: describeLibraryFileOperation(await undoSongFixes(operation.id)) },
+        200,
+      );
     } catch (error) {
       return sendError(c, error);
     }

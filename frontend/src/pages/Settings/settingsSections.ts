@@ -202,6 +202,15 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       item: "cleanup",
       keywords: "rename organize tags files naming folders",
     },
+    "Fix songs": {
+      item: "fix-songs",
+      keywords:
+        "recognize identify sound fingerprint AcoustID MusicBrainz wrong titles artists tags metadata rename undo",
+    },
+    "Low-bitrate songs": {
+      item: "low-bitrate",
+      keywords: "minimum bitrate quality kbps 320 128 lossy mp3 list",
+    },
   },
   downloads: {
     "Download sources": "download clients priority order reorder drag track album priority",
