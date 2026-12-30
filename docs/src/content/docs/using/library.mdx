@@ -129,6 +129,25 @@ A song stays on its current album when MusicBrainz lists it there. Otherwise it 
 
 AcoustID receives a fingerprint of the sound and the song's length. Your files and their names stay on your server.
 
+## Merge duplicate songs
+
+The same song often arrives more than once, for example through two playlists or on an album and a compilation. **Settings > Library > Duplicate songs** keeps one copy of each.
+
+1. Choose **Find duplicates**. Aurral compares names and sound across every album and file type. The sound is compared on your server, and nothing changes yet.
+2. Review the list. **Ready to merge** holds copies that sound the same and share a name, already ticked. **Check these first** holds copies with a doubt, such as names that differ or an album you asked for that would miss a song. Tick the ones that are the same song.
+3. Pick another copy to keep if you like. Aurral suggests a lossless file first, then the highest bitrate.
+4. Choose **Merge songs**.
+
+The kept copy takes over the favorites, ratings, play counts and playlists of the others. A song that was in two playlists as two files stays in both, now as one file. A playlist that already held both copies keeps both entries.
+
+Removed copies wait in `.aurral-removed` inside your Library folder, which scans skip. **Put back** returns a copy to its folder and its playlists, and Aurral does not merge it again by itself. **Delete copies** frees the space and can't be undone.
+
+## Fix and merge new songs automatically
+
+**Fix songs** and **Duplicate songs** each have **Run automatically**, with **Every day** and **Every week**. Aurral then checks the songs added or changed since the last check and makes the changes it is sure of. Turning it on also checks the whole Library once. Everything with a doubt stays in the list for you, and you can undo the rest as usual.
+
+Automatic checks wait while a scan or another file operation runs, and while you are working through a list.
+
 ## Find low-bitrate songs
 
 **Settings > Library > Low-bitrate songs** lists the lossy files in your Library below a bitrate you choose, lowest first. Files with a variable bitrate show their average, so a good one can still be below 320 kbps. The page lists songs and does not replace them.

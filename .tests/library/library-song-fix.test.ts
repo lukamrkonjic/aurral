@@ -297,7 +297,7 @@ test("only approved songs change, and the album a song leaves keeps its other so
   const operation = await check();
   const singles = albumOf(other);
 
-  await operations.applyApprovedSongFixes(operation.id);
+  await operations.applyApprovedItems(operation.id);
   const finished = await settle(operation.id);
 
   assert.equal(finished.status, "complete");
@@ -340,7 +340,7 @@ describe("undo puts back tags, names, and the Library's own rows", () => {
       const operation = await check();
       const before = await readTags(file);
       const row = albumOf(file);
-      await operations.applyApprovedSongFixes(operation.id);
+      await operations.applyApprovedItems(operation.id);
       const applied = await settle(operation.id);
       const fixed = path.join(root, "Real Artist", "Real Album", `01 - First Song.${extension}`);
       assert.equal(itemFor(applied, `x.${extension}`).status, "done");
@@ -350,7 +350,7 @@ describe("undo puts back tags, names, and the Library's own rows", () => {
       assert.deepEqual(after.genres, ["My Genre"]);
       assert.equal(String(after.year), "1999");
 
-      await operations.undoSongFixes(operation.id);
+      await operations.undoItems(operation.id);
       const undone = await settle(operation.id);
 
       assert.equal(itemFor(undone, `x.${extension}`).status, "undone");
@@ -366,7 +366,7 @@ test("a file that changed after the check or after the fix is left alone", async
   const edited = await single("b.flac", SECOND, { title: "Second Song", artist: "Real Artist" });
   const operation = await check();
   await appendFile(changed, "x");
-  await operations.applyApprovedSongFixes(operation.id);
+  await operations.applyApprovedItems(operation.id);
   const applied = await settle(operation.id);
   assert.equal(itemFor(applied, "a.flac").status, "skipped");
   assert.match(itemFor(applied, "a.flac").reason ?? "", /Check your songs again/u);
@@ -374,7 +374,7 @@ test("a file that changed after the check or after the fix is left alone", async
 
   const fixed = path.join(root, "Real Artist", "Real Album", "02 - Second Song.flac");
   await appendFile(fixed, "x");
-  await operations.undoSongFixes(operation.id);
+  await operations.undoItems(operation.id);
   const undone = await settle(operation.id);
   assert.equal(itemFor(undone, "b.flac").status, "skipped");
   assert.equal(await exists(fixed), true);
@@ -390,7 +390,7 @@ test("a second copy of a song gets its tags and keeps its name", async () => {
   assert.equal(item.target, null);
   assert.match(item.reason ?? "", /already taken/u);
 
-  await operations.applyApprovedSongFixes(operation.id);
+  await operations.applyApprovedItems(operation.id);
   await settle(operation.id);
   assert.equal((await readTags(copy)).album, "Real Album");
 });
@@ -398,7 +398,7 @@ test("a second copy of a song gets its tags and keeps its name", async () => {
 test("a song already right is not listed, and a new check reads only unidentified songs", async () => {
   await single("a.flac", FIRST, { title: "First Song", artist: "Real Artist" });
   const first = await check();
-  await operations.applyApprovedSongFixes(first.id);
+  await operations.applyApprovedItems(first.id);
   await settle(first.id);
   lookups = [];
 
@@ -464,7 +464,7 @@ test("the list can be reviewed, applied, and undone over the API without blockin
 test("fixes can still be undone after a newer check", async () => {
   await single("a.flac", FIRST, { title: "First Song", artist: "Real Artist" });
   const first = await check();
-  await operations.applyApprovedSongFixes(first.id);
+  await operations.applyApprovedItems(first.id);
   await settle(first.id);
   assert.equal((await call("/files/fix")).body.earlier, null);
   await check("all");
@@ -472,6 +472,36 @@ test("fixes can still be undone after a newer check", async () => {
   assert.equal(body.operation.counts.done, undefined);
   assert.equal(body.earlier.id, first.id);
   assert.equal(body.earlier.counts.done, 1);
+});
+
+test("an automatic check fixes new songs it is sure of and leaves the rest for you", async () => {
+  const sure = await single("a.flac", FIRST, { title: "First Song", artist: "Real Artist" });
+  const doubtful = await single("b.flac", SECOND, { title: "Other Name", artist: "Someone" });
+  const listed = await check();
+  assert.equal(itemFor(listed, "a.flac").status, "proposed");
+
+  const waiting = await operations.startAutomaticCheck("fix", Date.now() + 60_000);
+  assert.ok(waiting);
+  const quiet = await settle(waiting.id);
+  assert.equal(quiet.status, "review");
+  assert.equal(itemFor(quiet, "a.flac").status, "proposed");
+  assert.equal(await exists(sure), true);
+
+  lookups = [];
+  const started = await operations.startAutomaticCheck("fix", null);
+  assert.ok(started);
+  const automatic = await settle(started.id);
+  assert.equal(lookups.length, 2);
+  assert.equal(itemFor(automatic, "a.flac").status, "done");
+  assert.equal(itemFor(automatic, "b.flac").status, "uncertain");
+  assert.equal(itemsOf(automatic).length, 2);
+  assert.equal(automatic.status, "review");
+  assert.equal(await exists(sure), false);
+  assert.equal(await exists(doubtful), true);
+
+  assert.equal((await call(`/files/operations/${automatic.id}/undo`, {})).status, 200);
+  await settle(automatic.id);
+  assert.equal(await exists(sure), true);
 });
 
 test("a check that is stopped keeps what it found", async () => {

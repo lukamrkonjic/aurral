@@ -5,6 +5,8 @@ import {
   albumRank,
   chooseSong,
   chooseTitle,
+  isSameSongName,
+  isSameSongRespelled,
   isSameText,
   isUnsortedAlbum,
   orderAlbums,
@@ -184,4 +186,38 @@ test("an artist's album comes before singles, soundtracks, and compilations", ()
 test("curly quotes and long dashes are not a difference", () => {
   assert.equal(isSameText("Don't Stop - Live", "Don’t Stop – Live"), true);
   assert.equal(isSameText("Dont Stop", "Don’t Stop"), false);
+});
+
+test("copies share a name when only the credits or the edition differ", () => {
+  const song = (title: string, artist: string) => ({ title, artist });
+  const same: [ReturnType<typeof song>, ReturnType<typeof song>][] = [
+    [song("Night Drive", "The Drivers"), song("Night Drive (Original Mix)", "The Drivers")],
+    [song("Night Drive", "The Drivers"), song("night drive", "The Drivers feat. Someone")],
+  ];
+  for (const [left, right] of same) assert.equal(isSameSongName(left, right), true, right.title);
+  const others: [ReturnType<typeof song>, ReturnType<typeof song>][] = [
+    [song("Night Drive", "The Drivers"), song("Night Drive (Live)", "The Drivers")],
+    [song("Night Drive", "The Drivers"), song("Night Drive", "Someone Else")],
+    [song("Track 07", "The Drivers"), song("Track 07", "The Drivers")],
+    [song("Night Drive", "Unknown Artist"), song("Night Drive", "Unknown Artist")],
+  ];
+  for (const [left, right] of others) assert.equal(isSameSongName(left, right), false, right.title);
+});
+
+test("files with the same sound may spell a song in two ways, but not name two versions", () => {
+  const song = (title: string, artist: string) => ({ title, artist });
+  const same: [ReturnType<typeof song>, ReturnType<typeof song>][] = [
+    [song("Aj Ca Volin Te", "Klapa Kampanel"), song("Aj ća, volim te", "Klapa Kampanel")],
+    [song("Konoba", "Tomislav Bralić"), song("Konoba", "Klapa Intrade")],
+  ];
+  for (const [left, right] of same)
+    assert.equal(isSameSongRespelled(left, right), true, right.title);
+  const others: [ReturnType<typeof song>, ReturnType<typeof song>][] = [
+    [song("Wiseman", "Slightly Stoopid"), song("Wiseman (Acoustic)", "Slightly Stoopid")],
+    [song("Volto di donna", "Umiliani"), song("Volto di donna - Orchestra Version", "Umiliani")],
+    [song("Fireside", "Brett Bixby"), song("Bixby", "Brett")],
+    [song("Track 07", "The Drivers"), song("Track 07", "Someone Else")],
+  ];
+  for (const [left, right] of others)
+    assert.equal(isSameSongRespelled(left, right), false, right.title);
 });

@@ -451,12 +451,20 @@
     "bytes": 409,
     "scans": []
   },
+  "duplicate songs": {
+    "queries": {
+      "cold": 10,
+      "warm": 10
+    },
+    "bytes": 154,
+    "scans": []
+  },
   "song fixer and low-bitrate songs": {
     "queries": {
-      "cold": 11,
-      "warm": 11
+      "cold": 12,
+      "warm": 12
     },
-    "bytes": 146,
+    "bytes": 161,
     "scans": []
   },
   "friend library settings": {

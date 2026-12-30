@@ -9,12 +9,8 @@ import type {
   LibraryMediaFilesRow,
   LibraryTracksRow,
 } from "../../db/rows.ts";
-import {
-  acoustidKeys,
-  fingerprintAudio,
-  lookupSound,
-  SoundLookupError,
-} from "../apiClients/acoustid.ts";
+import { acoustidKeys, lookupSound, SoundLookupError } from "../apiClients/acoustid.ts";
+import { fingerprintAudio } from "../audioFingerprint.ts";
 import {
   AUDIO_TAG_FIELDS,
   readAudioTagsForPlanning,
@@ -29,7 +25,6 @@ import {
   libraryPathKey,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
-import { libraryFolderOwner, readOnlyFolderPaths } from "../libraryFolders.ts";
 import { safeLogDiagnostic } from "../logger.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import {
@@ -53,13 +48,17 @@ import { adoptLibraryFileIdentity } from "./fileIdentity.ts";
 import { isSameFile, removeEmptyDirectories } from "./fileTransfer.ts";
 import {
   addLibraryFileOperationItems,
+  carriedApproval,
+  deleteLibraryFileOperationItem,
   type FixOperation,
   getLibraryFileOperation,
+  listCarriedItems,
   type listLibraryFileOperationItems,
-  settleUnreachedSongFixes,
+  settleUnreachedItems,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
 } from "./operationStore.ts";
+import { isNewerThan, keepOwnedFiles } from "./ownedFiles.ts";
 import { readRecording } from "./recordings.ts";
 import {
   albumRank,
@@ -77,9 +76,14 @@ const OUTAGE_AFTER_FAILURES = 5;
 const RUN_AGAIN = "Check your songs again.";
 
 type SongFixItem = ReturnType<typeof listLibraryFileOperationItems>[number];
-type PlannedItem = Parameters<typeof addLibraryFileOperationItems>[1][number];
+type PlannedSong = Parameters<typeof addLibraryFileOperationItems>[1][number] & {
+  details: { approved: boolean; [detail: string]: unknown };
+};
 type CurrentTags = Awaited<ReturnType<typeof readAudioTagsForPlanning>>;
-type SongRow = Pick<LibraryMediaFilesRow, "id" | "path" | "duration_ms"> & {
+type SongRow = Pick<
+  LibraryMediaFilesRow,
+  "id" | "path" | "duration_ms" | "created_at" | "mtime_ms"
+> & {
   recording_mbid: LibraryTracksRow["mbid"];
   album_title: LibraryAlbumsRow["title"] | null;
   release_group_mbid: LibraryAlbumsRow["release_group_mbid"];
@@ -94,7 +98,8 @@ type PlanContext = {
 
 class MetadataOutage extends Error {}
 
-const SONGS = `SELECT media.id, media.path, media.duration_ms, track.mbid AS recording_mbid,
+const SONGS = `SELECT media.id, media.path, media.duration_ms, media.created_at, media.mtime_ms,
+    track.mbid AS recording_mbid,
     album.title AS album_title, album.release_group_mbid, artist.name AS artist_name
   FROM library_media_files AS media
   JOIN library_tracks AS track ON track.id = media.track_id
@@ -107,18 +112,11 @@ const isUnidentified = (song: SongRow) =>
   song.artist_name === "Unknown Artist" ||
   (!song.release_group_mbid && isUnsortedAlbum(song.album_title ?? ""));
 
-function ownedSongs() {
-  const root = path.resolve(resolveDownloadRoot());
-  const readOnlyRoots = readOnlyFolderPaths();
-  return db
-    .prepare<[], SongRow>(`${SONGS} ORDER BY media.path`)
-    .all()
-    .filter(
-      (song) =>
-        isPathInsideRoot(path.resolve(song.path), root) &&
-        libraryFolderOwner(song.path, { downloadRoot: root, readOnlyRoots }) === "aurral",
-    );
-}
+const ownedSongs = () =>
+  keepOwnedFiles(db.prepare<[], SongRow>(`${SONGS} ORDER BY media.path`).all());
+
+export const hasNewUnidentifiedSongs = (since: number | null) =>
+  ownedSongs().some((song) => isUnidentified(song) && isNewerThan(song, since));
 
 export function describeSongFixer() {
   const songs = ownedSongs();
@@ -334,7 +332,7 @@ async function isTaken(target: string, filePath: string, context: PlanContext) {
 const snapshot = (tags: CurrentTags) =>
   Object.fromEntries(AUDIO_TAG_FIELDS.map((field) => [field, tags[field] ?? null]));
 
-const skipped = (song: SongRow, reason: string, status = "skipped"): PlannedItem => ({
+const skipped = (song: SongRow, reason: string, status = "skipped"): PlannedSong => ({
   sourcePath: song.path,
   status,
   reason,
@@ -424,7 +422,7 @@ async function planChanges(
   };
 }
 
-async function planSong(song: SongRow, context: PlanContext): Promise<PlannedItem | null> {
+async function planSong(song: SongRow, context: PlanContext): Promise<PlannedSong | null> {
   const stat = await fs.stat(song.path).catch(() => null);
   if (!stat) return skipped(song, "The file is gone.");
   const read = await readTags(song.path);
@@ -463,15 +461,16 @@ type SongQueue = NonNullable<FixOperation["summary"]["songs"]>;
 
 function queueSongs(operation: FixOperation): SongQueue {
   if (operation.summary.songs) return operation.summary.songs;
+  const { scope, since } = operation.options;
   const ids = ownedSongs()
-    .filter((song) => operation.options.scope === "all" || isUnidentified(song))
+    .filter((song) => (scope === "all" || isUnidentified(song)) && isNewerThan(song, since))
     .map(({ id }) => id);
   const songs = { ids, next: 0, total: ids.length };
   updateLibraryFileOperation(operation.id, { summary: { songs, unchanged: 0 } });
   return songs;
 }
 
-type CheckedSong = { item: PlannedItem | null; unchanged: boolean; outage: string | null };
+type CheckedSong = { item: PlannedSong | null; unchanged: boolean; outage: string | null };
 const GONE: CheckedSong = { item: null, unchanged: false, outage: null };
 
 async function checkSong(song: SongRow, context: PlanContext): Promise<CheckedSong> {
@@ -490,6 +489,15 @@ async function checkSong(song: SongRow, context: PlanContext): Promise<CheckedSo
       outage: null,
     };
   }
+}
+
+// What an earlier list held about this song gives way to what was found now.
+function saveSong(operationId: number, song: SongRow, item: PlannedSong | null) {
+  const [before] = listCarriedItems(operationId, song.path);
+  if (before) deleteLibraryFileOperationItem(operationId, before.position);
+  if (!item) return;
+  const approved = carriedApproval(before, item.details.approved);
+  addLibraryFileOperationItems(operationId, [{ ...item, details: { ...item.details, approved } }]);
 }
 
 const isStillChecking = (id: number) => getLibraryFileOperation(id)?.status === "planning";
@@ -513,7 +521,7 @@ async function checkQueue(operation: FixOperation, queue: SongQueue, deadline: n
     failures = outage ? failures + 1 : 0;
     const summary = { songs: { ...queue, next: index + 1, failures }, unchanged };
     db.transaction(() => {
-      if (item) addLibraryFileOperationItems(operation.id, [item]);
+      if (song) saveSong(operation.id, song, item);
       updateLibraryFileOperation(operation.id, { summary });
     })();
     if (failures >= OUTAGE_AFTER_FAILURES) return { stopped: outage };
@@ -626,7 +634,7 @@ function listMoves(operation: FixOperation): Move[] {
 // Cover images follow an album that moved whole. A song that joins another
 // album leaves the old cover behind and gets its new album's own.
 export async function finishSongFix(operation: FixOperation) {
-  settleUnreachedSongFixes(operation.id);
+  settleUnreachedItems(operation.id);
   const root = path.resolve(resolveDownloadRoot());
   const moves = listMoves(operation);
   const folders = new Map<string, Move[]>();

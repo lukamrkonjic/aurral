@@ -34,6 +34,7 @@ import {
   useSettingsItem,
 } from "../SettingsLayout";
 import { LowBitratePage } from "./LowBitratePage";
+import { DuplicatesPage } from "./DuplicatesPage";
 import { SongFixPage } from "./SongFixPage";
 import "./library.css";
 import { readApiError } from "../../../utils/api/errors.ts";
@@ -616,6 +617,12 @@ function operationForKind(
   return operation?.kind === kind ? operation : null;
 }
 
+const SONG_TOOLS = [
+  { id: "fix-songs", feature: "songFixer", Page: SongFixPage },
+  { id: "duplicates", feature: "duplicateSongs", Page: DuplicatesPage },
+  { id: "low-bitrate", feature: "lowBitrateFiles", Page: LowBitratePage },
+] as const;
+
 export function LibrarySection() {
   const item = useSettingsItem();
   const { hasFeature } = useAuth();
@@ -628,8 +635,8 @@ export function LibrarySection() {
       </SettingsPage>
     );
   if (item === "add-folder") return <AddReadOnlyFolder />;
-  if (item === "fix-songs" && hasFeature("songFixer")) return <SongFixPage />;
-  if (item === "low-bitrate" && hasFeature("lowBitrateFiles")) return <LowBitratePage />;
+  const tool = SONG_TOOLS.find(({ id }) => id === item);
+  if (tool && hasFeature(tool.feature)) return <tool.Page />;
   if (item === "playlist-files")
     return (
       <SettingsPage title="Playlist files" back="Library">
@@ -664,6 +671,13 @@ function ToolsGroup({ operation }: { operation: FileOperation | null }) {
           to="library/fix-songs"
           name="Fix songs"
           status={operationRowStatus(operationForKind(operation, "fix"))}
+        />
+      ) : null}
+      {hasFeature("duplicateSongs") ? (
+        <SettingsServiceRow
+          to="library/duplicates"
+          name="Duplicate songs"
+          status={operationRowStatus(operationForKind(operation, "duplicates"))}
         />
       ) : null}
       {hasFeature("lowBitrateFiles") ? (

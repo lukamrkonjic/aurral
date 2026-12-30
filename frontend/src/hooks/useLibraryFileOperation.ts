@@ -34,11 +34,46 @@ export function useLibraryFileOperation(operationId: number | null | undefined) 
   });
 }
 
+type FileOperation = NonNullable<ReturnType<typeof useLibraryFileOperation>["data"]>;
+
+// The operation with its live progress.
+export const useLiveFileOperation = (operation: FileOperation | null | undefined) =>
+  useLibraryFileOperation(operation?.id).data ?? operation ?? null;
+
+// What a page shows beside a running operation changes when it finishes.
+const whileRunning = (data: { operation: { status: string } | null } | undefined) =>
+  POLLING_STATUSES.has(data?.operation?.status) ? 2000 : false;
+
 export function useSongFixer() {
   return useQuery({
     queryKey: [...libraryFilesQueryKey, "fix"],
     queryFn: () => parseResponse(libraryFilesClient.files.fix.$get()),
     staleTime: 0,
+    refetchInterval: (query) => whileRunning(query.state.data),
+  });
+}
+
+export function useDuplicates() {
+  return useQuery({
+    queryKey: [...libraryFilesQueryKey, "duplicates"],
+    queryFn: () => parseResponse(libraryFilesClient.files.duplicates.$get()),
+    staleTime: 0,
+    refetchInterval: (query) => whileRunning(query.state.data),
+  });
+}
+
+// Read again whenever the number of removed copies changes.
+export function useMergedSongs(removedCopies: number, offset: number, limit: number) {
+  return useQuery({
+    queryKey: [...libraryFilesQueryKey, "duplicates", "merged", removedCopies, offset, limit],
+    queryFn: () =>
+      parseResponse(
+        libraryFilesClient.files.duplicates.merged.$get({
+          query: { offset: String(offset), limit: String(limit) },
+        }),
+      ),
+    staleTime: 0,
+    placeholderData: (previous) => previous,
   });
 }
 

@@ -14,22 +14,29 @@ import {
   validateIngestOptions,
 } from "./ingest.ts";
 import { applyCleanupItem, createCleanupContext, finishCleanup, planCleanup } from "./cleanup.ts";
+import { applyDuplicate, finishDuplicates, planDuplicates } from "./duplicates.ts";
 import { applySongFix, finishSongFix, planSongFix } from "./songFix.ts";
+import { noteLibraryChecked } from "./upkeepSettings.ts";
 import {
   UNREADABLE_ITEM,
-  countApprovedSongFixes,
+  countApprovedItems,
   countLibraryFileOperationItems,
   countRemovableDuplicates,
+  createAutomaticOperation,
   createLibraryFileOperation,
   failUnreadableLibraryFileOperation,
   getLibraryFileOperation,
+  isReviewed,
   type LibraryFileOperation,
   type LibraryFileStatus,
   listLibraryFileOperationItems,
+  listMergedItems,
   listUnfinishedLibraryFileOperationIds,
   reopenToRemoveDuplicates,
-  reopenToUndoSongFixes,
-  runApprovedSongFixes,
+  reopenToUndo,
+  type ReviewedKind,
+  runApprovedItems,
+  runSureItems,
   transitionLibraryFileOperation,
   updateLibraryFileOperation,
   updateLibraryFileOperationItem,
@@ -81,14 +88,30 @@ export async function startSongFix(scope: "unidentified" | "all") {
   return operation;
 }
 
-export async function applyApprovedSongFixes(id: number) {
-  if (runApprovedSongFixes(id)) await enqueue(id);
+export async function startDuplicateCheck() {
+  const operation = createLibraryFileOperation({ kind: "duplicates", options: {} });
+  if (operation) await enqueue(operation.id);
+  return operation;
+}
+
+// Checks what is new since the last complete check, then makes the changes it
+// is sure of.
+export async function startAutomaticCheck(kind: ReviewedKind, since: number | null) {
+  const options = kind === "fix" ? { scope: "unidentified", since } : { since };
+  const operation = createAutomaticOperation(kind, options);
+  if (operation) await enqueue(operation.id);
+  return operation;
+}
+
+export async function applyApprovedItems(id: number) {
+  if (runApprovedItems(id)) await enqueue(id);
   return getLibraryFileOperation(id);
 }
 
-export async function undoSongFixes(id: number) {
-  if (reopenToUndoSongFixes(id)) await enqueue(id);
-  return getLibraryFileOperation(id);
+export async function undoItems(id: number, positions?: number[]) {
+  const undoing = reopenToUndo(id, positions);
+  if (undoing) await enqueue(id);
+  return undoing > 0;
 }
 
 const UNFINISHED_REASONS = {
@@ -100,7 +123,7 @@ const UNFINISHED_REASONS = {
 // keeps the extra copies of a track, until the user asks to remove them.
 const removesDuplicates = (
   operation: LibraryFileStatus | undefined,
-): operation is Exclude<LibraryFileOperation, { kind: "fix" }> =>
+): operation is Exclude<LibraryFileOperation, { kind: ReviewedKind }> =>
   operation?.options != null &&
   (operation.kind === "cleanup" ||
     (operation.kind === "ingest" && operation.options.mode === "move"));
@@ -117,7 +140,7 @@ export async function removeDuplicateFiles(id: number) {
 export function cancelLibraryFileOperation(id: number) {
   // What a check found before it was stopped can still be reviewed.
   if (
-    getLibraryFileOperation(id)?.kind === "fix" &&
+    isReviewed(getLibraryFileOperation(id)) &&
     transitionLibraryFileOperation(id, ["planning"], reviewOrComplete(id))
   ) {
     updateLibraryFileOperation(id, { summary: { stopped: "You stopped the check." } });
@@ -138,17 +161,23 @@ function reviewOrComplete(id: number) {
 function plan(operation: LibraryFileOperation, deadline: number) {
   if (operation.kind === "ingest") return planIngest(operation, deadline);
   if (operation.kind === "fix") return planSongFix(operation, deadline);
+  if (operation.kind === "duplicates") return planDuplicates(operation, deadline);
   return planCleanup(operation, deadline);
 }
 
 function finishWork(operation: LibraryFileOperation) {
   if (operation.kind === "ingest") return finishIngest(operation);
   if (operation.kind === "fix") return finishSongFix(operation);
+  if (operation.kind === "duplicates") return finishDuplicates(operation);
   return finishCleanup(operation);
 }
 
 function statusAfterPlanning(operation: LibraryFileOperation) {
-  if (operation.kind === "fix") return reviewOrComplete(operation.id);
+  if (isReviewed(operation)) {
+    return operation.options.automatic && runSureItems(operation.id)
+      ? "running"
+      : reviewOrComplete(operation.id);
+  }
   return countLibraryFileOperationItems(operation.id).pending ? "running" : "complete";
 }
 
@@ -167,8 +196,10 @@ async function finish(operation: LibraryFileOperation, status: string) {
   if (!current) return failUnreadableLibraryFileOperation(operation.id);
   if (current.summary.finished) return;
   await requestScan(await finishWork(current));
+  // What an automatic check was not sure of stays open.
+  const open = isReviewed(operation) && reviewOrComplete(operation.id) === "review";
   updateLibraryFileOperation(operation.id, {
-    status,
+    status: open ? "review" : status,
     summary: { counts: countLibraryFileOperationItems(operation.id), finished: true },
   });
 }
@@ -182,6 +213,9 @@ function itemApplier(operation: LibraryFileOperation) {
         return applyIngestItem(operation, item);
       },
     };
+  }
+  if (operation.kind === "duplicates") {
+    return { context: null, apply: (item: LibraryFileItem) => applyDuplicate(operation, item) };
   }
   const context = createCleanupContext();
   if (operation.kind === "fix") {
@@ -232,11 +266,17 @@ async function applyBatch(operation: LibraryFileOperation, deadline: number) {
   return { cancelled };
 }
 
+function noteChecked(id: number) {
+  const operation = getLibraryFileOperation(id);
+  if (isReviewed(operation) && !operation.summary.stopped)
+    noteLibraryChecked(operation.kind, operation.createdAt);
+}
+
 async function executeOperationSlice(operation: LibraryFileOperation, deadline: number) {
   if (operation.status === "planning") {
     if (!(await plan(operation, deadline))) return { done: false };
     const next = statusAfterPlanning(operation);
-    transitionLibraryFileOperation(operation.id, ["planning"], next);
+    if (transitionLibraryFileOperation(operation.id, ["planning"], next)) noteChecked(operation.id);
     return { done: next !== "running" };
   }
   if (operation.status === "cancelled") {
@@ -298,10 +338,11 @@ const relative = (root: string, filePath: string | null | undefined) => {
   return value && !value.startsWith("..") && !path.isAbsolute(value) ? value : filePath;
 };
 
-function describeFixProgress(operation: LibraryFileStatus, counts: Record<string, number>) {
-  const { songs, undoing } = operation.summary;
+function describeReviewProgress(operation: LibraryFileStatus, counts: Record<string, number>) {
+  const { songs, groups, undoing } = operation.summary;
+  const checked = songs ?? groups;
   if (operation.status !== "running") {
-    return { done: songs?.next ?? 0, total: songs?.total ?? 0, unit: "files" };
+    return { done: checked?.next ?? 0, total: checked?.total ?? 0, unit: "files" };
   }
   const left = counts.pending || 0;
   const total = undoing || (counts.done || 0) + left;
@@ -315,7 +356,7 @@ function describeOperationProgress(
   cursor: LibraryFileStatus["summary"]["cursor"],
   removing: number | false | null | undefined,
 ) {
-  if (operation.kind === "fix") return describeFixProgress(operation, counts);
+  if (isReviewed(operation)) return describeReviewProgress(operation, counts);
   if (operation.status === "planning") {
     if (operation.kind === "cleanup") {
       return { done: cursor?.next || 0, total: cursor?.albumIds.length || 0, unit: "albums" };
@@ -332,7 +373,13 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
   if (!operation) return null;
   const counts = countLibraryFileOperationItems(operation.id);
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const { cursor, songs: _songs, finished: _finished, ...summary } = operation.summary;
+  const {
+    cursor,
+    songs: _songs,
+    groups: _groups,
+    finished: _finished,
+    ...summary
+  } = operation.summary;
   const removing = operation.status === "running" && summary.removingSources;
   return {
     ...operation,
@@ -340,8 +387,28 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
     counts,
     progress: describeOperationProgress(operation, counts, total, cursor, removing),
     sources: removesDuplicates(operation) ? countRemovableDuplicates(operation.id) : null,
-    approved: operation.status === "review" ? countApprovedSongFixes(operation.id) : null,
+    approved: operation.status === "review" ? countApprovedItems(operation.id) : null,
   };
+}
+
+type ItemDetails = LibraryFileItem["details"];
+
+const describeCopies = ({ copies, keep }: ItemDetails, root: string) =>
+  copies?.map(({ aside, merged: _merged, mtimeMs: _mtimeMs, ...copy }) => ({
+    ...copy,
+    path: relative(root, copy.path) ?? copy.path,
+    keep: copy.id === keep,
+    removed: aside !== undefined,
+  })) ?? null;
+
+export function describeMergedSongs(page: { offset: number; limit: number }) {
+  const root = path.resolve(resolveDownloadRoot());
+  return listMergedItems(page).map(({ operationId, position, mergedAt, details }) => ({
+    operationId,
+    position,
+    mergedAt,
+    copies: describeCopies(details, root) ?? [],
+  }));
 }
 
 export function describeLibraryFileOperationItems(
@@ -361,6 +428,7 @@ export function describeLibraryFileOperationItems(
     hardlinked: item.details.hardlinked === true,
     approved: item.details.approved === true,
     changes: item.details.changes ?? null,
+    copies: describeCopies(item.details, downloadRoot),
     results: item.details.results || null,
   }));
 }

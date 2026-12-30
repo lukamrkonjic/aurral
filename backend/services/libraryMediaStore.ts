@@ -2,6 +2,7 @@ export {
   beginLibraryScan,
   buildFallbackIdentityKey,
   buildIdentityKey,
+  copyLibraryMarks,
   finishLibraryScan,
   isSameLibraryName,
   libraryNameKey,

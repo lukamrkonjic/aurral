@@ -1,6 +1,5 @@
-import { useState, type ComponentProps } from "react";
+import { useState } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
-import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
 import { Select } from "../../../components/Select";
 import {
@@ -8,11 +7,13 @@ import {
   refreshLibraryFiles,
   useLibraryFileOperation,
   useLibraryFiles,
+  useLiveFileOperation,
   useSongFixer,
 } from "../../../hooks/useLibraryFileOperation.ts";
 import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
-import { readApiError } from "../../../utils/api/errors.ts";
+import LibraryFileButton from "../components/LibraryFileButton";
 import LibraryFileOperation, { plural } from "../components/LibraryFileOperation";
+import LibraryUpkeepRow from "../components/LibraryUpkeepRow";
 import { SettingsGroup, SettingsNote, SettingsPage, SettingsRow } from "../SettingsLayout";
 import { useServerSettings } from "../SettingsProviders";
 
@@ -23,69 +24,10 @@ type Scope = "unidentified" | "all";
 const FIX_NOTE =
   "Recognizes songs by their sound and looks them up in MusicBrainz. Nothing changes until you approve the list, and you can undo it afterwards.";
 
-// Runs one step of the fixer, optionally after the user confirms it.
-function FixButton({
-  label,
-  busyLabel,
-  run,
-  failed,
-  confirm,
-  primary = false,
-  disabled = false,
-}: {
-  label: string;
-  busyLabel: string;
-  run: () => Promise<unknown>;
-  failed: string;
-  confirm?: Pick<ComponentProps<typeof ConfirmModal>, "title" | "body" | "confirmLabel"> | null;
-  primary?: boolean;
-  disabled?: boolean;
-}) {
-  const { showError } = useServerSettings();
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const act = async () => {
-    setBusy(true);
-    try {
-      await run();
-      await refreshLibraryFiles();
-    } catch (error) {
-      showError(readApiError(error).message || failed);
-    } finally {
-      setBusy(false);
-      setConfirming(false);
-    }
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className={`btn btn-sm ${primary ? "btn-primary" : "btn-secondary"}`}
-        disabled={disabled || busy}
-        onClick={() => (confirm ? setConfirming(true) : void act())}
-      >
-        {busy ? <DotLoader size="xs" label={null} /> : null}
-        {label}
-      </button>
-      {confirm ? (
-        <ConfirmModal
-          {...confirm}
-          open={confirming}
-          tone="primary"
-          busyLabel={busyLabel}
-          busy={busy}
-          onCancel={() => setConfirming(false)}
-          onConfirm={act}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function UndoButton({ fix, disabled }: { fix: Fix; disabled: boolean }) {
   const songs = plural(Number(fix.counts.done), "song");
   return (
-    <FixButton
+    <LibraryFileButton
       label="Undo"
       busyLabel="Starting…"
       disabled={disabled}
@@ -97,7 +39,10 @@ function UndoButton({ fix, disabled }: { fix: Fix; disabled: boolean }) {
       }}
       run={() =>
         parseResponse(
-          libraryFilesClient.files.operations[":id"].undo.$post({ param: { id: String(fix.id) } }),
+          libraryFilesClient.files.operations[":id"].undo.$post({
+            param: { id: String(fix.id) },
+            json: {},
+          }),
         )
       }
     />
@@ -108,8 +53,8 @@ function ApplyButton({ fix, disabled }: { fix: Fix; disabled: boolean }) {
   const approved = Number(fix.approved?.proposed || 0) + Number(fix.approved?.uncertain || 0);
   const songs = plural(approved, "song");
   return (
-    <FixButton
-      primary
+    <LibraryFileButton
+      tone="primary"
       label={`Fix ${songs}`}
       busyLabel="Starting…"
       disabled={disabled || !approved}
@@ -129,9 +74,13 @@ function ApplyButton({ fix, disabled }: { fix: Fix; disabled: boolean }) {
 }
 
 function FixAction({ fix, disabled }: { fix: Fix | null; disabled: boolean }) {
-  if (fix?.status === "review") return <ApplyButton fix={fix} disabled={disabled} />;
-  if (Number(fix?.counts.done) > 0 && fix) return <UndoButton fix={fix} disabled={disabled} />;
-  return null;
+  if (!fix) return null;
+  return (
+    <>
+      {Number(fix.counts.done) > 0 ? <UndoButton fix={fix} disabled={disabled} /> : null}
+      {fix.status === "review" ? <ApplyButton fix={fix} disabled={disabled} /> : null}
+    </>
+  );
 }
 
 function CheckRow({ fixer, fix, disabled }: { fixer: Fixer; fix: Fix | null; disabled: boolean }) {
@@ -150,10 +99,10 @@ function CheckRow({ fixer, fix, disabled }: { fixer: Fixer; fix: Fix | null; dis
           { value: "all", label: `Every song (${fixer.songs.all.toLocaleString()})` },
         ]}
       />
-      <FixButton
+      <LibraryFileButton
         label="Check songs"
         busyLabel="Starting…"
-        primary={fix?.status !== "review"}
+        tone={fix?.status === "review" ? "secondary" : "primary"}
         disabled={disabled || !fixer.keys.app}
         failed="The check could not start."
         confirm={
@@ -235,6 +184,12 @@ function FixerStart({
     <>
       <KeyNotes keys={fixer.data.keys} />
       <CheckRow fixer={fixer.data} fix={fix} disabled={disabled} />
+      <LibraryUpkeepRow
+        kind="fix"
+        everyHours={fixer.data.everyHours}
+        disabled={!fixer.data.keys.app}
+        help="Checks new songs that are not identified yet and fixes the ones it is sure of. The others wait here for you."
+      />
     </>
   );
 }
@@ -253,16 +208,11 @@ function EarlierFixes({ fix, disabled }: { fix: Fix | null | undefined; disabled
   );
 }
 
-// The operation with its live progress.
-function useLive(operation: Fix | null | undefined): Fix | null {
-  return useLibraryFileOperation(operation?.id).data ?? operation ?? null;
-}
-
 export function SongFixPage() {
   const { showError } = useServerSettings();
-  const latest = useLive(useLibraryFiles().data?.operation);
+  const latest = useLiveFileOperation(useLibraryFiles().data?.operation);
   const fixer = useSongFixer();
-  const fix = useLive(fixer.data?.operation);
+  const fix = useLiveFileOperation(fixer.data?.operation);
   const disabled = isActive(fix) || isActive(latest);
   return (
     <SettingsPage title="Fix songs" back="Library">

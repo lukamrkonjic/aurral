@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { http } from "../../../lib/http.ts";
@@ -8,8 +7,6 @@ import { lenient, readOne } from "../integrationData.ts";
 import createRateLimiter from "./rateLimiter.ts";
 
 const ACOUSTID_LOOKUP_URL = "https://api.acoustid.org/v2/lookup";
-const FINGERPRINT_SECONDS = 120;
-const FINGERPRINT_TIMEOUT_MS = 60_000;
 const LOOKUP_TIMEOUT_MS = 15_000;
 const BUSY_WAITS_MS = [2_000, 5_000, 15_000];
 
@@ -65,42 +62,6 @@ export function acoustidKeys() {
     app: process.env.ACOUSTID_API_KEY?.trim() || null,
     user: process.env.ACOUSTID_USER_KEY?.trim() || null,
   };
-}
-
-// ffmpeg carries the same Chromaprint library as AcoustID's own fpcalc.
-export async function fingerprintAudio(filePath: string): Promise<string | null> {
-  const child = spawn(
-    "ffmpeg",
-    [
-      "-nostdin",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-i",
-      filePath,
-      "-map",
-      "0:a:0",
-      "-t",
-      String(FINGERPRINT_SECONDS),
-      "-f",
-      "chromaprint",
-      "-fp_format",
-      "base64",
-      "-",
-    ],
-    { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-  );
-  let output = "";
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk: string) => {
-    output += chunk;
-  });
-  const timer = setTimeout(() => child.kill("SIGKILL"), FINGERPRINT_TIMEOUT_MS);
-  const code = await new Promise<number | null>((resolve) => {
-    child.once("error", () => resolve(null));
-    child.once("close", resolve);
-  }).finally(() => clearTimeout(timer));
-  return code === 0 ? output.trim() || null : null;
 }
 
 async function requestLookup(fingerprint: string, durationMs: number) {

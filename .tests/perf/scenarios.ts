@@ -264,6 +264,14 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    name: "duplicate songs",
+    requests: () => [
+      "/api/library/files/duplicates",
+      "/api/library/files/duplicates/merged?limit=20",
+      "/api/library/files/duplicates/merged?limit=20&offset=20",
+    ],
+  },
+  {
     name: "song fixer and low-bitrate songs",
     requests: () => [
       "/api/library/files/fix",

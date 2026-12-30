@@ -78,6 +78,27 @@ const GROUPS = {
     SKIPPED,
     FAILED,
   ],
+  duplicates: [
+    {
+      id: "proposed",
+      label: "Ready to merge",
+      statuses: ["proposed"],
+      about: "The copies sound the same and share a name. Pick another one to keep if you like.",
+      reasons: true,
+    },
+    {
+      id: "uncertain",
+      label: "Check these first",
+      statuses: ["uncertain"],
+      about: "Tick the ones that are the same song.",
+      reasons: true,
+    },
+    { id: "done", label: "Merged", statuses: ["done"] },
+    { id: "undone", label: "Put back", statuses: ["undone"], reasons: true },
+    { id: "kept", label: "Left as they were", statuses: ["kept"], reasons: true },
+    SKIPPED,
+    FAILED,
+  ],
 } satisfies Record<string, Group[]>;
 
 const RUNNING = { move: "Moving files", copy: "Copying files", hardlink: "Linking files" };
@@ -111,9 +132,24 @@ type FileOperation =
       options: { mode?: undefined } | null;
     })
   | (FileOperationBase & {
-      kind: "fix";
-      options: { scope: string } | null;
+      kind: "fix" | "duplicates";
+      options: Record<string, unknown> | null;
     });
+
+type Removes = Extract<FileOperation, { kind: "ingest" | "cleanup" }>;
+const removesFiles = (operation: FileOperation): operation is Removes =>
+  operation.kind === "ingest" || operation.kind === "cleanup";
+
+type SongCopy = {
+  id: number;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  format: string;
+  kbps: number;
+  keep: boolean;
+};
 
 type LibraryFileOperationItem = {
   position: number;
@@ -123,11 +159,14 @@ type LibraryFileOperationItem = {
   target: string | null;
   approved: boolean;
   changes: { field: string; before: string; after: string }[] | null;
+  copies: SongCopy[] | null;
 };
 
 const count = (value: number) => value.toLocaleString();
 export const plural = (value: number, word: string) =>
   `${count(value)} ${word}${value === 1 ? "" : "s"}`;
+export const describeCopy = ({ format, kbps, album }: Omit<SongCopy, "id" | "keep">) =>
+  [`${format} ${count(kbps)} kbps`, album && `“${album}”`].filter(Boolean).join(" on ");
 const duplicateCopies = (value: number) =>
   `${count(value)} duplicate ${value === 1 ? "copy" : "copies"}`;
 
@@ -155,9 +194,10 @@ const errorText = (error: unknown, fallback: string) =>
   getApiErrorText(error, "message") || asApiError(error)?.message || fallback;
 
 function describeRunning(operation: FileOperation) {
-  if (operation.kind === "fix") {
+  if (!removesFiles(operation)) {
     if (operation.status === "planning") return "Listening to songs";
-    return operation.summary.undoing ? "Putting songs back" : "Fixing songs";
+    if (operation.summary.undoing) return "Putting songs back";
+    return operation.kind === "fix" ? "Fixing songs" : "Merging songs";
   }
   if (operation.summary.removingSources)
     return operation.kind === "ingest" ? "Removing source files" : "Removing duplicates";
@@ -166,20 +206,26 @@ function describeRunning(operation: FileOperation) {
   return (operation.options && RUNNING[operation.options.mode]) || "Filing files";
 }
 
-function describeFix({ counts, summary }: FileOperation) {
+const REVIEW_WORDS = {
+  fix: { ready: "ready to fix", done: "Fixed", none: "Found nothing to fix." },
+  duplicates: { ready: "ready to merge", done: "Merged", none: "Found no duplicates." },
+};
+
+function describeReview({ kind, counts, summary }: Exclude<FileOperation, Removes>) {
+  const words = REVIEW_WORDS[kind];
   const parts = [
-    counts.proposed && `${count(counts.proposed)} ready to fix`,
+    counts.proposed && `${count(counts.proposed)} ${words.ready}`,
     counts.uncertain && `${count(counts.uncertain)} to check first`,
-    counts.done && `Fixed ${plural(counts.done, "song")}`,
+    counts.done && `${words.done} ${plural(counts.done, "song")}`,
     counts.undone && `Put back ${plural(counts.undone, "song")}`,
     summary.unchanged && `${count(summary.unchanged)} already right`,
   ];
-  const result = parts.filter(Boolean).join(" · ") || "Found nothing to fix.";
+  const result = parts.filter(Boolean).join(" · ") || words.none;
   return [summary.stopped, result].filter(Boolean).join(" ");
 }
 
 function describeResult(operation: FileOperation) {
-  if (operation.kind === "fix") return describeFix(operation);
+  if (!removesFiles(operation)) return describeReview(operation);
   const done = Number(operation.counts.done || 0);
   const parts =
     operation.kind === "ingest"
@@ -254,6 +300,62 @@ function ItemChanges({ changes }: { changes: LibraryFileOperationItem["changes"]
   );
 }
 
+// One song and its copies. The kept one is marked, or picked while the list
+// is open.
+function CopiesItem({
+  item,
+  copies,
+  choice,
+  onKeep,
+}: {
+  item: LibraryFileOperationItem;
+  copies: SongCopy[];
+  choice?: ReactNode;
+  onKeep: ((copyId: number) => void) | null;
+}) {
+  const kept = copies.find(({ keep }) => keep);
+  const song = [kept?.title, kept?.artist].filter(Boolean).join(" · ");
+  return (
+    <li className="library-file-op__song">
+      {choice ? (
+        <label className="artist-checkbox-label library-file-op__title">
+          {choice}
+          <span>{song}</span>
+        </label>
+      ) : (
+        <span className="library-file-op__title">{song}</span>
+      )}
+      {item.reason ? <Reason text={item.reason} /> : null}
+      <div role="radiogroup" aria-label={`Copy of ${song} to keep`}>
+        {copies.map((copy) => (
+          <label key={copy.id} className="library-file-op__copy">
+            {onKeep ? (
+              <input
+                type="radio"
+                name={`keep-${item.position}`}
+                checked={copy.keep}
+                onChange={() => onKeep(copy.id)}
+              />
+            ) : null}
+            <span className="library-file-op__item">
+              <span>
+                {describeCopy(copy)}
+                {copy.keep ? <span className="library-file-op__keep"> · Keep</span> : null}
+              </span>
+              {copy.title === kept?.title && copy.artist === kept.artist ? null : (
+                <span className="library-file-op__notes">
+                  {[copy.title, copy.artist].filter(Boolean).join(" · ")}
+                </span>
+              )}
+              <code>{copy.path}</code>
+            </span>
+          </label>
+        ))}
+      </div>
+    </li>
+  );
+}
+
 function OperationItem({
   item,
   showReason,
@@ -294,11 +396,13 @@ function ReviewDialogBody({
   shown,
   showReason,
   choose,
+  keepCopy,
 }: {
   items: { isError: boolean; isPending: boolean };
   shown: LibraryFileOperationItem[];
   showReason: boolean;
   choose: ReturnType<typeof useApproval>;
+  keepCopy: (item: LibraryFileOperationItem, copyId: number) => void;
 }) {
   if (items.isError) {
     return (
@@ -312,23 +416,27 @@ function ReviewDialogBody({
   }
   return (
     <ul className="library-file-op__items">
-      {shown.map((item) => (
-        <OperationItem
-          key={item.position}
-          item={item}
-          showReason={showReason}
-          choice={
-            choose.available ? (
-              <input
-                type="checkbox"
-                className="artist-checkbox"
-                checked={choose.isApproved(item)}
-                onChange={(event) => choose.approve(event.target.checked, item)}
-              />
-            ) : null
-          }
-        />
-      ))}
+      {shown.map((item) => {
+        const choice = choose.available ? (
+          <input
+            type="checkbox"
+            className="artist-checkbox"
+            checked={choose.isApproved(item)}
+            onChange={(event) => choose.approve(event.target.checked, item)}
+          />
+        ) : null;
+        return item.copies ? (
+          <CopiesItem
+            key={item.position}
+            item={item}
+            copies={item.copies}
+            choice={choice}
+            onKeep={choose.available ? (copyId) => keepCopy(item, copyId) : null}
+          />
+        ) : (
+          <OperationItem key={item.position} item={item} showReason={showReason} choice={choice} />
+        );
+      })}
     </ul>
   );
 }
@@ -364,6 +472,25 @@ function useApproval(
     isApproved: (item: LibraryFileOperationItem) => chosen[item.position] ?? item.approved,
     approve,
   };
+}
+
+async function saveKeptCopy(
+  operation: FileOperation,
+  { position }: LibraryFileOperationItem,
+  copy: number,
+  showError?: (message: string) => void,
+) {
+  try {
+    await parseResponse(
+      libraryFilesClient.files.operations[":id"].keep.$post({
+        param: { id: encodeURIComponent(operation.id) },
+        json: { position, copy },
+      }),
+    );
+  } catch (error) {
+    showError?.(errorText(error, "Aurral could not save that choice. Try again."));
+  }
+  await refreshLibraryFiles();
 }
 
 function ReviewDialog({
@@ -452,6 +579,7 @@ function ReviewDialog({
             shown={shown}
             showReason={group.reasons || !group.about}
             choose={choose}
+            keepCopy={(item, copyId) => void saveKeptCopy(operation, item, copyId, showError)}
           />
         </div>
         {total > PAGE_SIZE ? (
@@ -511,7 +639,7 @@ function RemoveDuplicates({
   onChanged,
   showError,
 }: {
-  operation: Exclude<FileOperation, { kind: "fix" }>;
+  operation: Removes;
   onChanged?: () => unknown;
   showError?: (message: string) => void;
 }) {
@@ -600,7 +728,7 @@ export default function LibraryFileOperation({
 }
 
 function describeDuplicates(operation: FileOperation, group: Group) {
-  if (operation.kind === "fix" || group.id !== "duplicate") return { removable: false };
+  if (!removesFiles(operation) || group.id !== "duplicate") return { removable: false };
   const copy = REMOVAL[operation.kind];
   if (Number(operation.sources?.removable) > 0) return { removable: true, help: copy.notes };
   const removed = Number(operation.sources?.removed || 0);
@@ -631,7 +759,7 @@ function GroupRow({
       <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReview(true)}>
         Review
       </button>
-      {removable && operation.kind !== "fix" ? (
+      {removable && removesFiles(operation) ? (
         <RemoveDuplicates operation={operation} onChanged={onChanged} showError={showError} />
       ) : null}
       {reviewing ? (
@@ -689,7 +817,8 @@ function RunningRow({
   );
 }
 
-// A list still to be applied or undone stays until the user does either.
+// A list of fixes still to be applied or undone stays until the user does
+// either. Merged songs have their own list.
 const holdsFixes = ({ kind, status, counts }: FileOperation) =>
   kind === "fix" && (status === "review" || Number(counts.done) > 0);
 

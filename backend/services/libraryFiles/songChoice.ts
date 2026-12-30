@@ -2,7 +2,11 @@ import type { SoundMatch } from "../apiClients/acoustid.ts";
 import { isKnownGenre } from "../musicGenres.ts";
 import { isSameLibraryName, libraryNameKey } from "../libraryMediaStore.ts";
 import { foldDiacritics } from "../../../lib/searchText.ts";
-import { normalizeAlbumKey, withoutRemasterLabel } from "../trackMatching/titleText.ts";
+import {
+  normalizeAlbumKey,
+  withoutFeaturedArtists,
+  withoutRemasterLabel,
+} from "../trackMatching/titleText.ts";
 
 const SURE_SCORE = 0.9;
 const POSSIBLE_SCORE = 0.8;
@@ -87,6 +91,57 @@ function artistAgrees(tags: Pick<SongTags, "artist" | "title">, match: SoundMatc
     const found = nameKey(name);
     return Boolean(found) && (holds(tagged, found) || holds(found, tagged) || holds(title, found));
   });
+}
+
+const GUESTS = /[([]\s*(?:feat|ft|featuring|with|prod)\b\.?[^)\]]*[)\]]/giu;
+const ORIGINAL = /[([-]\s*original(?:\s+(?:mix|version))?\s*[)\]]?\s*$/iu;
+const ARTIST_JOINER = /\s*(?:[,;/&×+]|\b(?:feat|ft|featuring|with|and|x|vs)\b\.?)\s*/iu;
+
+const plainKey = (name: string) => lettersOf(nameKey(foldDiacritics(name)));
+const bareTitle = (title: string) =>
+  plainKey(
+    withoutRemasterLabel(
+      withoutFeaturedArtists(title.replace(GUESTS, " ")).replace(ORIGINAL, "").trim(),
+    ),
+  );
+const artistKeys = (artist: string) => artist.split(ARTIST_JOINER).map(plainKey).filter(Boolean);
+
+// One key for each artist, so songs that share a key are called the same.
+// Guests, "Original Mix" and accents do not matter, while "Live" and "Remix"
+// name another version.
+export function songNameKeys({ title, artist }: Pick<SongTags, "title" | "artist">) {
+  if (isUnnamedTitle(title) || isUnnamedArtist(artist)) return [];
+  const name = bareTitle(title);
+  return artistKeys(artist).map((key) => `${name}|${key}`);
+}
+
+export function isSameSongName(
+  left: Pick<SongTags, "title" | "artist">,
+  right: Pick<SongTags, "title" | "artist">,
+) {
+  const keys = new Set(songNameKeys(right));
+  return songNameKeys(left).some((key) => keys.has(key));
+}
+
+const VERSION_WORD =
+  /^(?:acoustic|a?capp?ella|bootleg|clean|cover|demo|dub|edit|explicit|extended|flip|instrumental|karaoke|live|mix|nightcore|orchestral?|piano|radio|remix|reprise|rework|slowed|sped|unplugged|version|vip|vocal)$/u;
+const hasVersionWord = (words: Set<string>) => [...words].some((word) => VERSION_WORD.test(word));
+
+// For two files with practically the same sound: another artist credit or
+// another spelling of the title is still the same song, and a word such as
+// "Clean" or "Instrumental" in only one of them is not.
+export function isSameSongRespelled(
+  left: Pick<SongTags, "title" | "artist">,
+  right: Pick<SongTags, "title" | "artist">,
+) {
+  if (isUnnamedTitle(left.title) || isUnnamedTitle(right.title)) return false;
+  if (bareTitle(left.title) === bareTitle(right.title)) return true;
+  const artists = new Set(artistKeys(right.artist));
+  return (
+    artistKeys(left.artist).some((key) => artists.has(key)) &&
+    titleResembles(foldDiacritics(left.title), foldDiacritics(right.title)) &&
+    !hasVersionWord(wordsOf(left.title).symmetricDifference(wordsOf(right.title)))
+  );
 }
 
 const lengthGap = (match: SoundMatch, durationMs: number | null) =>
