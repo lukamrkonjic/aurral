@@ -142,6 +142,17 @@ async function confirmTargetedUpgrade(
   return (await unchangedOriginal(job, original, oldPath)) ? measured.quality : null;
 }
 
+// The step runs again after an error, so a new file left here would become
+// another copy in the Library every time. It only goes once the original is back.
+async function undoReplacement(oldPath: string, backup: string, newPath: string) {
+  await fs.rename(backup, oldPath).catch((error: NodeJS.ErrnoException) => {
+    // Without a backup, the original never moved.
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (newPath === oldPath || !(await fs.lstat(oldPath).catch(() => null))) return;
+  await fs.rm(newPath, { force: true }).catch(() => {});
+}
+
 // Keep the approved original beside its replacement until all download
 // references have committed. A failed transaction restores the old file.
 async function replaceUpgradeFile(
@@ -155,11 +166,11 @@ async function replaceUpgradeFile(
     replaced && job.upgradeTarget
       ? path.join(path.dirname(oldPath), `.aurral-upgrade-${randomUUID()}`)
       : null;
-  if (backup) await fs.rename(oldPath, backup);
-  else if (replaced) await fs.rm(oldPath, { force: true }).catch(() => {});
   let upgradedPath = finalPath;
   let changed;
   try {
+    if (backup) await fs.rename(oldPath, backup);
+    else if (replaced) await fs.rm(oldPath, { force: true }).catch(() => {});
     if (replaced) upgradedPath = await takeReplacedFileName(oldPath, finalPath);
     changed = db.transaction(() => {
       const updated = downloadTracker.replaceFinalPath(oldPath, upgradedPath, quality, job.id);
@@ -168,7 +179,7 @@ async function replaceUpgradeFile(
       return updated;
     })();
   } catch (error) {
-    if (backup) await fs.rename(backup, oldPath);
+    if (backup) await undoReplacement(oldPath, backup, upgradedPath);
     throw error;
   }
   if (backup)

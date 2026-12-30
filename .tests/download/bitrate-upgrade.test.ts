@@ -1,6 +1,6 @@
-import { afterAll, beforeEach, test } from "vite-plus/test";
+import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import fs, { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   setupIsolatedBackend,
@@ -222,6 +222,37 @@ test("failure to update references rolls back the file and database together", a
   }
   assert.equal(trackedJob(tracker, first.id).finalPath, first.finalPath);
   assert.equal(await readFile(first.finalPath!, "utf8"), "original");
+  // The step runs again after an error, so a file left here would become
+  // another copy of the song in the Library with every attempt.
+  await assert.rejects(lstat(candidate), { code: "ENOENT" });
+});
+
+test("an original that cannot be moved stays, without an extra copy beside it", async () => {
+  const first = await original("Locked");
+  const id = tracker.addUpgradeJob(first, await targetFor(first));
+  assert.ok(id);
+  tracker.updateDownloadMetadata(id, { downloadSource: "slskd" });
+  const candidate = path.join(resolveDownloadRoot(), "Locked.flac");
+  await writeFlacFixture(candidate, { title: "Locked", artist: "The Band" });
+  const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+  const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(denied);
+  try {
+    await assert.rejects(
+      finalizeQualityUpgradeSuccess(trackedJob(tracker, id), candidate, {
+        format: "flac",
+        tier: "flac-standard",
+        sampleRate: 44100,
+        bitDepth: 16,
+        bitrateKbps: null,
+      }),
+      { code: "EACCES" },
+    );
+  } finally {
+    rename.mockRestore();
+  }
+  assert.equal(trackedJob(tracker, first.id).finalPath, first.finalPath);
+  assert.equal(await readFile(first.finalPath!, "utf8"), "original");
+  await assert.rejects(lstat(candidate), { code: "ENOENT" });
 });
 
 test("a resumed step assigned to a different source fails before dispatch", async () => {
