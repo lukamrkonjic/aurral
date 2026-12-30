@@ -129,7 +129,7 @@ async function searchReleases(album: AlbumQuery, upgrade: Upgrade, denied: Reado
       // The quality sort below preserves this order within each tier.
       .sort((a, b) => (b.raw.release.seeders ?? 0) - (a.raw.release.seeders ?? 0));
     const ordered = orderAdvertisedQualityCandidates(ranked, {
-      profile: getQualityProfile(),
+      profile: getQualityProfile(upgrade?.minimumKbps),
       currentTier: upgrade?.currentTier ?? null,
       upgrade: upgrade !== null,
       readName: (entry) => entry.raw.release.title,

@@ -148,6 +148,14 @@ Removed copies wait in `.aurral-removed` inside your Library folder, which scans
 
 Automatic checks wait while a scan or another file operation runs, and while you are working through a list.
 
-## Find low-bitrate songs
+## Find and replace low-bitrate songs
 
-**Settings > Library > Low-bitrate songs** lists the lossy files in your Library below a bitrate you choose, lowest first. Files with a variable bitrate show their average, so a good one can still be below 320 kbps. The page lists songs and does not replace them.
+In **Settings > Library > Low-bitrate songs**, choose **List songs below** to see lossy files below that bitrate, lowest first. Variable-bitrate files show their average. The list excludes lossless files and read-only sources.
+
+As an admin, you can select a configured download provider that supports quality upgrades and a minimum replacement bitrate. For example, list songs below 128 kbps and look for copies at 320 kbps or higher. FLAC also qualifies when enabled. Only the selected provider is used. Your automatic upgrade settings stay the same.
+
+Back up your music separately before you begin. Successful replacements are permanent. Use only music you have permission to download.
+
+1. Use the search button beside one song to try it first.
+2. To include every page, choose **Search and replace** and check the number of songs before confirming.
+3. Open **Activity** to follow the jobs. Unwatched, missing or changed files are skipped. A song stays in the list until a matching upgrade succeeds and the Library refreshes.

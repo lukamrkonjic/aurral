@@ -11,6 +11,7 @@ import {
   linksLibraryFileIntoFlow,
   type DownloadJob,
   type DownloadJobState,
+  type UpgradeTarget,
 } from "./downloadJobs/downloadTracker.ts";
 import { isPlaylistOwnerActive } from "./downloadJobs/playlistOwnerStatus.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
@@ -31,6 +32,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 interface UpgradePlan {
   status?: string;
   sourceJobId?: string;
+  target?: UpgradeTarget;
 }
 
 interface UpgradeCandidate {
@@ -99,8 +101,19 @@ function hasUpgradeSource() {
   return getEnabledDownloadSources().some((source) => ids.includes(source.id));
 }
 
-function isUpgradeEligibleJob(job: QualityJob | null | undefined): job is QualityJob {
+function isUpgradeEligibleJob(
+  job: QualityJob | null | undefined,
+  target?: UpgradeTarget,
+): job is QualityJob {
   if (!job?.id || job.status !== "done" || !isAurralOwnedPath(job.finalPath)) return false;
+  if (target) {
+    return (
+      job.finalPath === target.original.path &&
+      !!job.qualityBitrateKbps &&
+      job.qualityBitrateKbps > 0 &&
+      job.qualityBitrateKbps < target.minimumKbps
+    );
+  }
   if (getQualityState({ tier: job.qualityTier }, getQualityProfile()) === "preferred") return false;
   return hasUpgradeSource();
 }
@@ -108,8 +121,9 @@ function isUpgradeEligibleJob(job: QualityJob | null | undefined): job is Qualit
 function upgradeBlocker(
   job: QualityJob | null | undefined,
   isUnmonitored = indexUnmonitoredJobs(job ? [job] : []),
+  target?: UpgradeTarget,
 ) {
-  if (!isUpgradeEligibleJob(job)) return "ineligible";
+  if (!isUpgradeEligibleJob(job, target)) return "ineligible";
   if (isUnmonitored(job)) return "unmonitored";
   if (downloadTracker.findActiveUpgradeJob(job)) return "already-queued";
   const playlistId = job.playlistId || job.playlistType;
@@ -133,18 +147,18 @@ async function prepareQualityUpgrade(
   return { sourceJobId: current.id };
 }
 
-async function addUpgradesAtOnce(
+export function addUpgradesAtOnce(
   prepared: UpgradePlan[],
   { aheadOfWaiting = false }: { aheadOfWaiting?: boolean } = {},
 ) {
   const queuedIds: string[] = [];
   const sources = prepared.map(({ sourceJobId }) => downloadTracker.getJob(sourceJobId));
   const isUnmonitored = indexUnmonitoredJobs(sources);
-  const statuses = prepared.map(({ sourceJobId }, index) => {
+  const statuses = prepared.map(({ sourceJobId, target }, index) => {
     const source = sources[index];
-    const blocker = upgradeBlocker(source, isUnmonitored);
+    const blocker = upgradeBlocker(source, isUnmonitored, target);
     if (blocker || !sourceJobId) return blocker || "ineligible";
-    const upgradeJobId = downloadTracker.addUpgradeJob(source);
+    const upgradeJobId = downloadTracker.addUpgradeJob(source, target);
     if (!upgradeJobId) return "ineligible";
     downloadTracker.markQualityUpgradeChecked(sourceJobId);
     recordTrackJobQueued(downloadTracker.getJob(upgradeJobId), null, {
@@ -160,7 +174,7 @@ async function addUpgradesAtOnce(
 export async function queueQualityUpgrade(job: QualityJob | null | undefined) {
   const prepared = await prepareQualityUpgrade(job);
   if (prepared.status) return prepared.status;
-  const [status] = await addUpgradesAtOnce([prepared], { aheadOfWaiting: true });
+  const [status] = addUpgradesAtOnce([prepared], { aheadOfWaiting: true });
   return status;
 }
 
@@ -354,7 +368,7 @@ export async function runQualityUpgradeCheck(
     await yieldToEventLoop();
     const prepared = await prepareAlbumUpgradeBatch(candidates, owners, limit, addedByOwner);
     if (prepared.length === 0) continue;
-    queued += (await addUpgradesAtOnce(prepared)).filter((status) => status === "queued").length;
+    queued += addUpgradesAtOnce(prepared).filter((status) => status === "queued").length;
   }
   return queued;
 }

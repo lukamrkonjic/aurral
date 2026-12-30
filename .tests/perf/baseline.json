@@ -461,10 +461,18 @@
   },
   "song fixer and low-bitrate songs": {
     "queries": {
-      "cold": 12,
-      "warm": 12
+      "cold": 26,
+      "warm": 26
     },
-    "bytes": 161,
+    "bytes": 237,
+    "scans": []
+  },
+  "low-bitrate replacement stale confirmation": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 60,
     "scans": []
   },
   "friend library settings": {

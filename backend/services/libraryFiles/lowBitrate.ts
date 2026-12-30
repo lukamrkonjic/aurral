@@ -1,6 +1,7 @@
 import path from "node:path";
-import { db } from "../../config/db-sqlite.ts";
+import { db, getLibraryExportRevision } from "../../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryMediaFilesRow, LibraryTracksRow } from "../../db/rows.ts";
+import { getSourceLabel, sourcesFor, upgradeSourceIds } from "../downloadSourceService.ts";
 import { isPathInsideRoot, resolveDownloadRoot } from "../downloadPaths.ts";
 
 // Codec names as the Library scan stores them.
@@ -33,7 +34,33 @@ const pageStmt = db.prepare<[number, number, number], LowBitrateRow>(
    ORDER BY file.kbps, file.path`,
 );
 
-export function listLowBitrateFiles({
+export function lowBitrateProviders() {
+  const ids = new Set(upgradeSourceIds());
+  return sourcesFor({ requestKind: "track" })
+    .filter(({ id }) => ids.has(id))
+    .map(({ id }) => ({ id, name: getSourceLabel(id) }));
+}
+
+// Bind confirmation to the entire result set, independent of pagination and play events.
+const snapshotFor = (minimum: number) => `${minimum}-${getLibraryExportRevision()}`;
+
+type Candidate = Pick<
+  LibraryMediaFilesRow,
+  "id" | "track_id" | "album_id" | "path" | "size" | "mtime_ms" | "quality_json"
+>;
+const selectCandidates = db.prepare<[number, number | null, number | null], Candidate>(
+  `SELECT media.id, media.track_id, media.album_id, media.path, media.size, media.mtime_ms, media.quality_json
+   ${BELOW_MINIMUM} AND (? IS NULL OR media.id = ?) ORDER BY ${KBPS}, media.path`,
+);
+
+export const lowBitrateCandidates = db.transaction(
+  (minimum: number, snapshot: string, fileId?: number) => {
+    if (snapshotFor(minimum) !== snapshot) return null;
+    return selectCandidates.all(minimum, fileId ?? null, fileId ?? null);
+  },
+);
+
+export const listLowBitrateFiles = db.transaction(function listLowBitrateFiles({
   minimum,
   limit,
   offset,
@@ -44,6 +71,8 @@ export function listLowBitrateFiles({
 }) {
   const root = path.resolve(resolveDownloadRoot());
   return {
+    snapshot: snapshotFor(minimum),
+    providers: lowBitrateProviders(),
     total: countStmt.get(minimum)?.total ?? 0,
     items: pageStmt.all(minimum, limit, offset).map(({ path: filePath, ...file }) => ({
       ...file,
@@ -51,4 +80,4 @@ export function listLowBitrateFiles({
       path: isPathInsideRoot(filePath, root) ? path.relative(root, filePath) : filePath,
     })),
   };
-}
+});

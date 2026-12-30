@@ -182,10 +182,11 @@ const otherUsers = (sourceId: string, pendingId: string, except: ReadonlySet<str
 const deniedKey = (payload: SourcePayload, source: DownloadSource, id: string | undefined) =>
   id && fromAlbum(payload, source) ? `album:${id}` : id;
 
-const searchUpgrade = (payload: SourcePayload): Upgrade =>
-  payload.upgrade === true
-    ? { currentTier: downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier ?? null }
-    : null;
+function searchUpgrade(payload: SourcePayload, job: DownloadJob): Upgrade {
+  if (payload.upgrade !== true) return null;
+  if (job.upgradeTarget) return { currentTier: null, minimumKbps: job.upgradeTarget.minimumKbps };
+  return { currentTier: downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier ?? null };
+}
 
 export const resolveTrack = (
   payload: Pick<SourcePayload, "track" | "upgradeForJobId">,
@@ -302,7 +303,7 @@ async function handleAlbumSearch(
   let results: AlbumResult[];
   try {
     results = await albums.search(albumOf(release, job), {
-      upgrade: searchUpgrade(payload),
+      upgrade: searchUpgrade(payload, job),
       track: fromAlbum(payload, source) ? resolveTrack(payload, job) : null,
       denied: new Set([...denied].map((key) => key.replace(/^album:/, ""))),
       release,
@@ -338,7 +339,7 @@ async function handleSearch(
   let results: TrackResult[];
   try {
     results = await tracks.search(resolvedTrack, {
-      upgrade: searchUpgrade(payload),
+      upgrade: searchUpgrade(payload, job),
       denied,
       ephemeral: String(payload.destination || "").startsWith(`${AURRAL_FLOWS_DIR}/`),
     });
@@ -1360,7 +1361,7 @@ async function commitValidatedDownload({
     }
     const committedFinalPath = inPlace
       ? filePath
-      : await commitDownloadedFile(filePath, finalPath, { preserveSource: shared() });
+      : await commitDownloadedFile(filePath, finalPath, { preserveSource: shared(), job });
     await discardSourceWork(payload, source, { imported: true });
     return finalizePipelineJobSuccess({
       downloadTracker,

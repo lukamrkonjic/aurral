@@ -42,6 +42,7 @@ import {
   isAnyDownloadSourceConfigured,
   getNoSourceMessage,
   sourcesFor,
+  upgradeSourceIds,
   type SourceOrder,
 } from "./downloadSourceService.ts";
 import { blockPipelineJobForReview, SEARCH_RESET } from "./pipelineHelpers.ts";
@@ -62,6 +63,7 @@ import { removeLegacyUsenetDownload } from "./usenetSource.ts";
 import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
+import { getQualityProfile } from "./qualityProfile.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
 import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 
@@ -225,6 +227,7 @@ function eligiblePipelineSources(payload: PipelinePayload) {
   const job = payload.jobId ? downloadTracker.getJob(payload.jobId) : null;
   return sourcesFor(job, sourceOrder(payload)).filter(
     (source) =>
+      (!job?.upgradeTarget || job.upgradeTarget.sourceId === source.id) &&
       (!allowedSources || allowedSources.has(source.id)) &&
       (payload.albumGrab !== true || isAlbumGrabSource(source)),
   );
@@ -768,10 +771,16 @@ async function processSpecialSourcePayload(
   return { handled: false };
 }
 
-function normalizeActivePipelinePayload(payload: PipelinePayload): PipelinePayload {
+function normalizeActivePipelinePayload(
+  payload: PipelinePayload,
+  job: DownloadJob | null,
+): PipelinePayload {
   let next =
     payload.phase === "waiting" ? { ...payload, phase: "search", delaySeconds: 0 } : payload;
   if (next.busySince) next = { ...next, delaySeconds: 0 };
+  // An album can change leaders after a partial import. Bind validation
+  // to the current track's original even if the old step named another one.
+  if (job?.upgradeTarget) next = { ...next, upgradeForJobId: job.upgradeForJobId };
   return next;
 }
 
@@ -783,6 +792,32 @@ async function handleMissingAlbumReleaseMbid(
     handled: true,
     result: payload.phase === "search" ? null : await awaitAttemptRelease(payload),
   };
+}
+
+// A resumed transfer already has a source and can skip normal source
+// selection. Check the persisted restriction before dispatching it too.
+async function rejectUnavailableTarget(payload: PipelinePayload, job: DownloadJob | null) {
+  const target = job?.upgradeTarget;
+  if (!target) return false;
+  if (
+    (payload.source && payload.source !== target.sourceId) ||
+    !upgradeSourceIds().includes(target.sourceId) ||
+    !sourcesFor(job).some((source) => source.id === target.sourceId) ||
+    payload.manualSelection ||
+    payload.manualReplacementSearch ||
+    !payload.upgrade
+  ) {
+    await failJob(
+      job,
+      `The selected upgrade source ${getSourceLabel(target.sourceId)} is unavailable`,
+    );
+    return true;
+  }
+  if (!getQualityProfile(target.minimumKbps).enabled.length) {
+    await failJob(job, "No enabled audio quality meets the selected bitrate");
+    return true;
+  }
+  return false;
 }
 
 async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
@@ -798,13 +833,14 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
   const currentJob = downloadTracker.getJob(payload.jobId);
   const inactiveOwner = deferForInactiveOwner(payload, currentJob);
   if (inactiveOwner) return inactiveOwner;
+  if (await rejectUnavailableTarget(payload, currentJob)) return null;
   const special = await processSpecialSourcePayload(payload);
   if (special.handled) return special.result;
   const missingRelease = await handleMissingAlbumReleaseMbid(payload);
   if (missingRelease.handled) return missingRelease.result;
   const deferredUpgrade = deferAlbumUpgradeIfAhead(payload);
   if (deferredUpgrade) return deferredUpgrade;
-  const activePayload = normalizeActivePipelinePayload(payload);
+  const activePayload = normalizeActivePipelinePayload(payload, currentJob);
   if (!activePayload.source) return assignInitialPipelineSource(activePayload, currentJob);
   const releaseCheck = await resolveAlbumGrabReleaseStep(activePayload, currentJob);
   if (releaseCheck.done) return releaseCheck.result;

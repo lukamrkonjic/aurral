@@ -125,7 +125,42 @@ type QualityUpdate = {
   upgradeCheckedAt?: number | null;
   upgradeMisses?: number;
 };
+const storedTarget = v.object({
+  sourceId: v.pipe(v.string(), v.nonEmpty()),
+  minimumKbps: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  original: v.object({
+    path: v.pipe(v.string(), v.nonEmpty()),
+    size: v.pipe(v.number(), v.integer(), v.minValue(1)),
+    mtimeMs: v.number(),
+  }),
+});
+export type UpgradeTarget = v.InferOutput<typeof storedTarget>;
+
+// The cause of a targeted upgrade has parameters. Keep them on the job,
+// since the worker can rebuild the entire pipeline step after a restart.
+const TARGET_CAUSE = "bitrate-upgrade:";
+function readTarget(row: DownloadJobsRow) {
+  if (!row.upgrade_for_job_id || !row.cause?.startsWith(TARGET_CAUSE)) return null;
+  // An unreadable target must never turn into an unrestricted upgrade.
+  return (
+    dbHelpers.readJSON(storedTarget, row.cause.slice(TARGET_CAUSE.length), "bitrate upgrade") ?? {
+      sourceId: "",
+      minimumKbps: Number.MAX_SAFE_INTEGER,
+      original: { path: "", size: 0, mtimeMs: 0 },
+    }
+  );
+}
+
+export const sameUpgradeTarget = (job: DownloadJob, leader: DownloadJob) =>
+  job.upgradeTarget?.sourceId === leader.upgradeTarget?.sourceId &&
+  job.upgradeTarget?.minimumKbps === leader.upgradeTarget?.minimumKbps;
+
+const jobCause = (job: DownloadJob) =>
+  job.upgradeTarget ? TARGET_CAUSE + JSON.stringify(job.upgradeTarget) : (job.cause?.kind ?? null);
+
 type AddJobOptions = {
+  upgradeForJobId?: string;
+  upgradeTarget?: UpgradeTarget;
   playlistId?: string;
   playlistGeneration?: number;
   requestKind?: RequestKind;
@@ -765,6 +800,7 @@ class StoredDownloadJob {
   qualityUpgradeCheckedAt: number | null;
   qualityUpgradeMisses: number;
   upgradeForJobId: string | null;
+  upgradeTarget: UpgradeTarget | null;
   manualReplacementSearch: boolean;
   retryCycle: boolean;
 
@@ -823,6 +859,7 @@ class StoredDownloadJob {
     this.qualityUpgradeCheckedAt = row.quality_upgrade_checked_at ?? null;
     this.qualityUpgradeMisses = row.quality_upgrade_misses;
     this.upgradeForJobId = textOrNull(row.upgrade_for_job_id);
+    this.upgradeTarget = readTarget(row);
     this.manualReplacementSearch = row.manual_replacement_search === 1;
     this.retryCycle = row.status === "pending" && row.retry_cycle === 1;
   }
@@ -867,6 +904,7 @@ type RowOnlyJobKey =
   | "qualityUpgradeCheckedAt"
   | "qualityUpgradeMisses"
   | "upgradeForJobId"
+  | "upgradeTarget"
   | "manualReplacementSearch";
 export type DownloadJob = Omit<RowJob, RowOnlyJobKey | keyof DownloadJobState> &
   Partial<Pick<RowJob, RowOnlyJobKey>> &
@@ -1076,6 +1114,11 @@ const isHeldUpgrade = (job: DownloadJob) =>
 const triesRelease = (job: DownloadJob) => !job.manualReplacementSearch && !job.albumGrabAttempted;
 const searchesByRelease = (job: DownloadJob) => Boolean(job.albumMbid) && triesRelease(job);
 
+function pipelineSources(job: DownloadJob) {
+  if (job.upgradeTarget) return [job.upgradeTarget.sourceId];
+  return job.upgradeForJobId && !job.manualReplacementSearch ? upgradeSourceIds() : null;
+}
+
 function buildPipelinePayload(job: DownloadJob) {
   const recordingMbidAliases: string[] = [];
   const playlistId = job.playlistId || job.playlistType;
@@ -1115,7 +1158,7 @@ function buildPipelinePayload(job: DownloadJob) {
     upgrade: Boolean(job.upgradeForJobId) && !job.manualReplacementSearch,
     upgradeForJobId: job.upgradeForJobId || null,
     manualReplacementSearch: job.manualReplacementSearch === true,
-    allowedSources: job.upgradeForJobId && !job.manualReplacementSearch ? upgradeSourceIds() : null,
+    allowedSources: pipelineSources(job),
     triedSources: [...job.quickSearchedSources],
     heldForReview: job.heldForReview,
   };
@@ -1505,6 +1548,7 @@ export class DownloadTracker {
       isPlaylistOwnerActive(entry.playlistId || entry.playlistType);
     const fits = (entry: DownloadJob) =>
       entry.albumMbid === job.albumMbid &&
+      sameUpgradeTarget(entry, job) &&
       (albumResearchJobIds ? albumResearchJobIds.includes(entry.id) : searchesByRelease(entry)) &&
       !pinnedElsewhere(entry);
     const joins = (entry: DownloadJob) =>
@@ -1967,7 +2011,7 @@ export class DownloadTracker {
       job.requestKind === "album" ? "album" : "track",
       job.reusedLibraryFile ? 1 : 0,
       job.startedByPlaylist ?? null,
-      job.cause?.kind ?? null,
+      jobCause(job),
       job.cause?.playlistId ?? null,
       job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
     ];
@@ -2003,7 +2047,7 @@ export class DownloadTracker {
       ...this._trackMetadataSqlArgs(job),
       ...this._qualitySqlArgs(job),
       job.reusedLibraryFile ? 1 : 0,
-      job.cause?.kind ?? null,
+      jobCause(job),
       job.cause?.playlistId ?? null,
       keepQueueOrder,
       isHeldUpgrade(job) ? 1 : keepQueueOrder,
@@ -2075,6 +2119,8 @@ export class DownloadTracker {
       reusedLibraryFile: false,
       startedByPlaylist: options.startedByPlaylist ?? null,
       cause: options.cause ?? null,
+      upgradeForJobId: options.upgradeForJobId,
+      upgradeTarget: options.upgradeTarget,
       error: null,
       createdAt: Date.now(),
       retryCycle: false,
@@ -2145,20 +2191,24 @@ export class DownloadTracker {
     return this._toJobs(selectUpgradesForJobStmt.all(jobId));
   }
 
-  addUpgradeJob(sourceJob: DownloadJob | null | undefined) {
+  addUpgradeJob(sourceJob: DownloadJob | null | undefined, target?: UpgradeTarget) {
     if (!sourceJob?.id || sourceJob.status !== "done") return null;
     if (linksLibraryFileIntoFlow(sourceJob)) return null;
     if (this.findActiveUpgradeJob(sourceJob)) return null;
-    const playlistId = sourceJob.playlistId || sourceJob.playlistType;
-    const id = this.addJob(sourceJob, "quality-upgrade", {
-      playlistId,
+    if (
+      target &&
+      (!v.is(storedTarget, target) ||
+        sourceJob.finalPath !== target.original.path ||
+        !sourceJob.qualityBitrateKbps ||
+        sourceJob.qualityBitrateKbps >= target.minimumKbps)
+    )
+      return null;
+    return this.addJob(sourceJob, "quality-upgrade", {
+      playlistId: sourceJob.playlistId || sourceJob.playlistType,
       playlistGeneration: sourceJob.playlistGeneration,
+      upgradeForJobId: sourceJob.id,
+      upgradeTarget: target,
     });
-    const job = this.getJob(id);
-    if (!job) return null;
-    job.upgradeForJobId = sourceJob.id;
-    this._update(job);
-    return id;
   }
 
   queueFirst(ids: string[]) {

@@ -72,6 +72,7 @@ export const API_FEATURES = [
   "artistAppearsOnTracks",
   "songFixer",
   "lowBitrateFiles",
+  "lowBitrateReplacement",
   "duplicateSongs",
   "libraryUpkeep",
   DESKTOP_API_FEATURE,

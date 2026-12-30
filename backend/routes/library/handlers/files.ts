@@ -24,6 +24,12 @@ import {
   removeReadOnlyFolder,
 } from "../../../services/libraryFiles/readOnlyFolders.ts";
 import { deleteRemovedCopies } from "../../../services/libraryFiles/duplicates.ts";
+import {
+  isDownloadOwnerProcess,
+  requestDownloadOwner,
+} from "../../../services/downloadJobs/downloadOwnerClient.ts";
+import { queueLowBitrateReplacements } from "../../../services/libraryFiles/lowBitrateReplacement.ts";
+import { invalidateRequestsCache } from "../../requests.ts";
 import { listLowBitrateFiles } from "../../../services/libraryFiles/lowBitrate.ts";
 import { describeSongFixer } from "../../../services/libraryFiles/songFix.ts";
 import {
@@ -131,6 +137,20 @@ const wholeNumber = (lowest: number, highest: number) =>
     v.minValue(lowest),
     v.maxValue(highest),
   );
+const bitrate = v.picklist([128, 160, 192, 256, 320]);
+const replacementInput = v.pipe(
+  v.strictObject({
+    minimum: bitrate,
+    targetKbps: bitrate,
+    sourceId: v.pipe(v.string(), v.nonEmpty(), v.maxLength(256)),
+    snapshot: v.pipe(v.string(), v.nonEmpty(), v.maxLength(64)),
+    fileId: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  }),
+  v.check(
+    ({ minimum, targetKbps }) => targetKbps >= minimum,
+    "Choose a target at or above the minimum.",
+  ),
+);
 const lowBitrateQuery = v.object({
   minimum: v.optional(wholeNumber(1, 10_000), "320"),
   limit: v.optional(wholeNumber(1, 200), "50"),
@@ -228,6 +248,23 @@ export default new Hono<AppEnv>()
     noCache,
     validate("query", lowBitrateQuery),
     (c) => c.json(listLowBitrateFiles(c.req.valid("query")), 200),
+  )
+  .post(
+    "/files/low-bitrate",
+    requireAuth,
+    requireAdmin,
+    validate("json", replacementInput),
+    async (c) => {
+      const input = c.req.valid("json");
+      const result = isDownloadOwnerProcess()
+        ? await queueLowBitrateReplacements(input)
+        : await requestDownloadOwner("queueLowBitrateReplacements", [input], {
+            timeoutMs: 10 * 60 * 1000,
+          });
+      if ("error" in result) return c.json(result, 409);
+      if (result.queued) invalidateRequestsCache();
+      return c.json(result, 200);
+    },
   )
   .get("/files/fix", requireAuth, requireAdmin, noCache, (c) => {
     const latest = getLatestReview("fix");

@@ -87,7 +87,7 @@ export function useLowBitrateFiles(minimum: number, offset: number, limit: numbe
         }),
       ),
     staleTime: 0,
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, query) => (query?.queryKey[2] === minimum ? previous : undefined),
   });
 }
 

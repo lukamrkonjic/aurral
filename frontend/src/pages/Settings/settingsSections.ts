@@ -214,7 +214,8 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     },
     "Low-bitrate songs": {
       item: "low-bitrate",
-      keywords: "minimum bitrate quality kbps 320 128 lossy mp3 list",
+      keywords:
+        "minimum bitrate quality kbps 320 128 lossy mp3 list search replace provider upgrade",
     },
   },
   downloads: {

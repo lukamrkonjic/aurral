@@ -279,6 +279,13 @@ export const scenarios: Scenario[] = [
       "/api/library/files/low-bitrate?minimum=320&offset=50",
     ],
   },
+  {
+    name: "low-bitrate replacement stale confirmation",
+    method: "POST",
+    json: { minimum: 128, targetKbps: 320, sourceId: "slskd", snapshot: "expired" },
+    expectedStatus: 409,
+    requests: () => ["/api/library/files/low-bitrate"],
+  },
   { name: "friend library settings", requests: () => ["/api/friend-libraries"] },
   { name: "playlist file settings", requests: () => ["/api/settings/playlist-files"] },
   {

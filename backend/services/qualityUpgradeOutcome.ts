@@ -1,4 +1,7 @@
 import fs from "fs/promises";
+import { randomUUID } from "node:crypto";
+import { db } from "../config/db-sqlite.ts";
+import { resolveDownloadRoot } from "./downloadFolderConfig.ts";
 import path from "path";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import {
@@ -6,14 +9,24 @@ import {
   linksLibraryFileIntoFlow,
   type DownloadJob,
 } from "./downloadJobs/downloadTracker.ts";
-import { isAurralOwnedPath, type QualityJob } from "./qualityProfile.ts";
+import {
+  isAurralOwnedPath,
+  meetsUpgradeTarget,
+  validateParsedQuality,
+  type QualityJob,
+} from "./qualityProfile.ts";
+import { parseFile } from "./musicMetadata.ts";
 import type { classifyAudioQuality } from "./qualityProfileModel.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { recordTrackJobActivity } from "./aurralHistoryService.ts";
 import { adoptLibraryFileIdentity } from "./libraryFiles/fileIdentity.ts";
 import { playlistManager } from "./playlists/playlistManager.ts";
 import { scheduleLibraryScan } from "./libraryScanWorker.ts";
-import { removeSidecars, transferSidecars } from "./libraryFiles/fileTransfer.ts";
+import {
+  passesThroughLinkedFolder,
+  removeSidecars,
+  transferSidecars,
+} from "./libraryFiles/fileTransfer.ts";
 
 type AudioQuality = ReturnType<typeof classifyAudioQuality>;
 
@@ -67,15 +80,107 @@ async function discardUpgrade(
   original: DownloadJob | null | undefined,
 ) {
   const kept =
-    original?.finalPath &&
-    (path.resolve(finalPath) === path.resolve(original.finalPath) || !isAurralOwnedPath(finalPath));
+    !isAurralOwnedPath(finalPath) ||
+    (original?.finalPath && path.resolve(finalPath) === path.resolve(original.finalPath)) ||
+    upgradeJob.upgradeTarget?.original.path === path.resolve(finalPath) ||
+    (await passesThroughLinkedFolder(resolveDownloadRoot(), finalPath));
   if (!kept) await fs.rm(finalPath, { force: true }).catch(() => {});
-  downloadTracker.removeJob(upgradeJob.id);
+  if (upgradeJob.upgradeTarget) {
+    await finalizeQualityUpgradeFailure(
+      upgradeJob,
+      "The original changed or the new file did not meet the selected source and bitrate",
+    );
+  } else downloadTracker.removeJob(upgradeJob.id);
   return null;
 }
 
 const replaceablePath = (original: DownloadJob | null | undefined) =>
   original?.finalPath && !linksLibraryFileIntoFlow(original) ? original.finalPath : null;
+
+async function ownedRegularFile(filePath: string) {
+  return (
+    isAurralOwnedPath(filePath) &&
+    !(await passesThroughLinkedFolder(resolveDownloadRoot(), filePath)) &&
+    (await fs.lstat(filePath).catch(() => null))?.isFile()
+  );
+}
+
+async function unchangedOriginal(job: QualityJob, original: DownloadJob, oldPath: string) {
+  const snapshot = job.upgradeTarget?.original;
+  if (!snapshot || (await passesThroughLinkedFolder(resolveDownloadRoot(), oldPath))) return false;
+  const stat = await fs.lstat(oldPath).catch(() => null);
+  return (
+    stat?.isFile() &&
+    stat.size === snapshot.size &&
+    stat.mtimeMs === snapshot.mtimeMs &&
+    downloadTracker.findActiveUpgradeJob(original)?.id === job.id
+  );
+}
+
+// A queued batch may wait for hours. Verify the committed candidate after
+// tagging and the exact file that the user approved before removing anything.
+async function confirmTargetedUpgrade(
+  job: QualityJob,
+  original: DownloadJob,
+  oldPath: string,
+  newPath: string,
+  quality: AudioQuality | null | undefined,
+) {
+  const target = job.upgradeTarget;
+  if (
+    !target ||
+    target.sourceId !== job.downloadSource ||
+    (quality && !meetsUpgradeTarget(original, target, quality)) ||
+    !isAurralOwnedPath(oldPath) ||
+    oldPath === newPath ||
+    !(await ownedRegularFile(newPath))
+  )
+    return null;
+  const parsed = await parseFile(newPath, { duration: true, skipCovers: true }).catch(() => null);
+  const measured = validateParsedQuality(parsed, newPath, { upgradeForJobId: original.id });
+  if (!measured.valid || !meetsUpgradeTarget(original, target, measured.quality)) return null;
+  return (await unchangedOriginal(job, original, oldPath)) ? measured.quality : null;
+}
+
+// Keep the approved original beside its replacement until all download
+// references have committed. A failed transaction restores the old file.
+async function replaceUpgradeFile(
+  job: QualityJob,
+  oldPath: string,
+  finalPath: string,
+  quality: AudioQuality | null | undefined,
+) {
+  const replaced = oldPath !== finalPath && isAurralOwnedPath(oldPath);
+  const backup =
+    replaced && job.upgradeTarget
+      ? path.join(path.dirname(oldPath), `.aurral-upgrade-${randomUUID()}`)
+      : null;
+  if (backup) await fs.rename(oldPath, backup);
+  else if (replaced) await fs.rm(oldPath, { force: true }).catch(() => {});
+  let upgradedPath = finalPath;
+  let changed;
+  try {
+    if (replaced) upgradedPath = await takeReplacedFileName(oldPath, finalPath);
+    changed = db.transaction(() => {
+      const updated = downloadTracker.replaceFinalPath(oldPath, upgradedPath, quality, job.id);
+      if (backup && !updated.some((entry) => entry.id === job.upgradeForJobId))
+        throw new Error("The original changed during replacement");
+      return updated;
+    })();
+  } catch (error) {
+    if (backup) await fs.rename(backup, oldPath);
+    throw error;
+  }
+  if (backup)
+    await fs.unlink(backup).catch((error) => {
+      logger.warn("quality-upgrade", "Could not remove the temporary original", {
+        jobId: job.id,
+        reason: safeLogDiagnostic(error),
+      });
+    });
+  if (replaced) await keepReplacedSidecars(oldPath, upgradedPath);
+  return { changed, upgradedPath, replaced };
+}
 
 export async function finalizeQualityUpgradeSuccess(
   upgradeJob: QualityJob,
@@ -85,20 +190,21 @@ export async function finalizeQualityUpgradeSuccess(
   const original = downloadTracker.getJob(upgradeJob.upgradeForJobId);
   const oldPath = replaceablePath(original);
   if (!original || !oldPath) return discardUpgrade(upgradeJob, finalPath, original);
+  if (upgradeJob.upgradeTarget) {
+    quality = await confirmTargetedUpgrade(upgradeJob, original, oldPath, finalPath, quality);
+    if (!quality) return discardUpgrade(upgradeJob, finalPath, original);
+  }
   const originalDetails = {
     trackName: original.trackName,
     playlistType: original.playlistType,
     qualityTier: original.qualityTier,
   };
-  let upgradedPath = finalPath;
-  let replaced = false;
-  if (oldPath !== finalPath && isAurralOwnedPath(oldPath)) {
-    await fs.rm(oldPath, { force: true }).catch(() => {});
-    upgradedPath = await takeReplacedFileName(oldPath, finalPath);
-    await keepReplacedSidecars(oldPath, upgradedPath);
-    replaced = true;
-  }
-  const changed = downloadTracker.replaceFinalPath(oldPath, upgradedPath, quality, upgradeJob.id);
+  const { changed, upgradedPath, replaced } = await replaceUpgradeFile(
+    upgradeJob,
+    oldPath,
+    finalPath,
+    quality,
+  );
   if (replaced) {
     await adoptLibraryFileIdentity(upgradedPath, { previousPath: oldPath }).catch((error) => {
       logger.warn("quality-upgrade", "The Library could not follow an upgraded file", {
@@ -132,7 +238,7 @@ export async function finalizeQualityUpgradeSuccess(
     downloadSource: upgradeJob.downloadSource,
     downloadClient: upgradeJob.downloadClient,
   });
-  return null;
+  return upgradedPath;
 }
 
 export async function finalizeQualityUpgradeFailure(
@@ -140,7 +246,7 @@ export async function finalizeQualityUpgradeFailure(
   message?: string | null,
 ) {
   const original = downloadTracker.getJob(upgradeJob.upgradeForJobId);
-  if (original && !upgradeJob.manualReplacementSearch) {
+  if (original && !upgradeJob.manualReplacementSearch && !upgradeJob.upgradeTarget) {
     downloadTracker.markQualityUpgradeChecked(original.id, { missed: true });
   }
   if (upgradeJob.id) downloadTracker.removeJob(upgradeJob.id);

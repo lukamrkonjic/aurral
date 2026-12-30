@@ -13,6 +13,8 @@ import {
   writeImportedFileMetadata,
 } from "../downloadUtils.ts";
 import { recordPipelineJobSuccess, refreshCompletedPipelinePlaylist } from "../pipelineHelpers.ts";
+import { finalizeQualityUpgradeSuccess } from "../qualityUpgradeOutcome.ts";
+import { validateDownloadedTrackFile } from "../trackMatching/postDownloadValidator.ts";
 import { classifyQualityJob } from "../qualityProfileService.ts";
 import { withDownloadStepLock } from "./downloadLocks.ts";
 import { discardReviewFile } from "./reviewFiles.ts";
@@ -78,11 +80,31 @@ export async function approveBlockedJob(jobId: string) {
     },
     async () => {
       if (!getBlockedJob(job.id)) return null;
-      const committedPath = await commitDownloadedFile(sourcePath, path.join(finalDir, finalName));
+      const validation = job.upgradeTarget
+        ? await validateDownloadedTrackFile({
+            request: job,
+            filePath: sourcePath,
+            source: job.downloadSource ?? undefined,
+          })
+        : null;
+      if (validation && (!validation.valid || job.upgradeTarget?.sourceId !== job.downloadSource)) {
+        return { committedPath: null, recorded: false };
+      }
+      const committedPath = await commitDownloadedFile(sourcePath, path.join(finalDir, finalName), {
+        job,
+      });
       await writeImportedFileMetadata(committedPath, buildResolvedJobTrack(job), {
         source: job.downloadSource || "downloads",
         jobId: job.id,
       });
+      if (validation) {
+        const upgraded = await finalizeQualityUpgradeSuccess(
+          job,
+          committedPath,
+          validation.quality,
+        );
+        return { committedPath: upgraded, recorded: false };
+      }
       const recorded = await recordPipelineJobSuccess({
         downloadTracker,
         job,
@@ -94,6 +116,11 @@ export async function approveBlockedJob(jobId: string) {
   if (committed.cancelled) return { status: 409, error: "Download job was removed" };
   if (!committed.result) return { status: 404, error: "Blocked job not found" };
   const { committedPath, recorded } = committed.result;
+  if (!committedPath)
+    return {
+      status: 409,
+      error: "The original changed or this file failed the replacement checks.",
+    };
   await discardReviewFile(job);
   try {
     await classifyQualityJob(downloadTracker.getJob(job.id));
