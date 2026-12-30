@@ -1,3 +1,7 @@
+import { libraryFolderOwner } from "./libraryFolders.ts";
+import { resolveDownloadRoot } from "./downloadFolderConfig.ts";
+import { passesThroughLinkedFolder } from "./libraryFiles/fileTransfer.ts";
+import type { UpgradeTarget } from "./downloadJobs/downloadTracker.ts";
 import { createHash, randomUUID } from "node:crypto";
 import path from "path";
 import Database from "better-sqlite3";
@@ -435,7 +439,11 @@ function* candidateTargetPaths(targetPath: string) {
   }
 }
 
-type ImportingJob = { createdAt?: number | null; upgradeForJobId?: string | null };
+type ImportingJob = {
+  upgradeTarget?: UpgradeTarget | null;
+  createdAt?: number | null;
+  upgradeForJobId?: string | null;
+};
 
 async function contentHash(file: string) {
   const hash = createHash("sha256");
@@ -535,11 +543,28 @@ async function placeDownload(sourcePath: string, targetPath: string, preserveSou
   }
 }
 
+async function checkReplacementPaths(
+  sourcePath: string,
+  targetPath: string,
+  target: UpgradeTarget,
+) {
+  const source = path.resolve(sourcePath);
+  if (
+    source === target.original.path ||
+    source === path.resolve(targetPath) ||
+    libraryFolderOwner(targetPath) !== "aurral" ||
+    (await passesThroughLinkedFolder(resolveDownloadRoot(), targetPath))
+  ) {
+    throw new Error("Cannot safely place this replacement in the Library");
+  }
+}
+
 export async function commitDownloadedFile(
   sourcePath: string,
   targetPath: string,
   { preserveSource = false, job = {} }: { preserveSource?: boolean; job?: ImportingJob } = {},
 ) {
+  if (job.upgradeTarget) await checkReplacementPaths(sourcePath, targetPath, job.upgradeTarget);
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     return targetPath;

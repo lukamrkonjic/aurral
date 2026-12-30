@@ -161,6 +161,7 @@ type SlskdSearchOptions = ReturnType<typeof buildSlskdRankingHistoryOptions> & {
   deniedSourceKeys: Set<string>;
   qualityProfile: ReturnType<typeof getQualityProfile>;
   currentTier: string | null | undefined;
+  minimumKbps?: number;
   upgrade: boolean;
   albumJobs: SlskdJob[] | null;
   manifest: Awaited<ReturnType<typeof attemptRelease>>;
@@ -274,7 +275,7 @@ function selectAlbumFolders(
         ? new Map(
             (searchOptions.albumJobs ?? []).map((job) => [
               job.id,
-              downloadTracker.getJob(job.upgradeForJobId)?.qualityTier,
+              job.upgradeTarget ? null : downloadTracker.getJob(job.upgradeForJobId)?.qualityTier,
             ]),
           )
         : null,
@@ -294,6 +295,7 @@ function createQualityRanker(
   profile: unknown,
   currentTier: string | null | undefined,
   upgrade: boolean,
+  minimumKbps?: number,
 ) {
   const normalized = normalizeQualityProfile(profile);
   const rankByTier = new Map<string, number>();
@@ -305,6 +307,14 @@ function createQualityRanker(
   return (raw: QualityCandidateRaw) => {
     const bitrate = raw.bitrate ?? raw.bitRate;
     const tier = classifyAdvertisedQuality(raw.file, bitrate, raw);
+    if (
+      minimumKbps &&
+      tier &&
+      !tier.startsWith("flac-") &&
+      Number(bitrate) > 0 &&
+      Number(bitrate) < minimumKbps
+    )
+      return null;
     if (tier !== null) return rankByTier.get(tier) ?? null;
     return isAdvertisedQualityEligible(raw.file, bitrate, {
       profile: normalized,
@@ -333,6 +343,7 @@ export function hasSlskdSearchCandidates(
     searchOptions.qualityProfile || getQualityProfile(),
     searchOptions.currentTier || null,
     searchOptions.upgrade === true,
+    searchOptions.minimumKbps,
   );
   const listing = withRomanizedArtistAlias(resolvedTrack);
   return hasSoulseekMatches(
@@ -1041,8 +1052,11 @@ async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
   const searchOptions = {
     deniedSourceKeys,
     ...buildSlskdRankingHistoryOptions(),
-    qualityProfile: getQualityProfile(),
-    currentTier: downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier,
+    qualityProfile: getQualityProfile(job.upgradeTarget?.minimumKbps),
+    minimumKbps: job.upgradeTarget?.minimumKbps,
+    currentTier: job.upgradeTarget
+      ? null
+      : downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier,
     upgrade: payload.upgrade === true,
     albumJobs,
     manifest: release,
@@ -1122,7 +1136,12 @@ async function pickTrackCandidates(
     request: resolvedTrack,
     options: searchOptions,
   });
-  const rankQuality = createQualityRanker(qualityProfile, currentTier, payload.upgrade === true);
+  const rankQuality = createQualityRanker(
+    qualityProfile,
+    currentTier,
+    payload.upgrade === true,
+    searchOptions.minimumKbps,
+  );
   const eligible = usableEvaluationEntries(evaluation).flatMap((entry) => {
     const { raw } = entry.candidate;
     const tierRank = rankQuality(raw);

@@ -127,14 +127,16 @@ export function resolveAurralOwnedTrackJobFromLibrary(
   track: FocusedTrack | undefined,
   {
     albumId = null,
+    fileId,
     albumTrackTitles,
-  }: { albumId?: number | null; albumTrackTitles?: string[] } = {},
+  }: { albumId?: number | null; fileId?: number; albumTrackTitles?: string[] } = {},
 ) {
   const ownedFiles = (track?.files || [])
     .filter(
       (file) =>
         file.source === "aurral" &&
         file.available &&
+        (fileId === undefined || file.id === fileId) &&
         file.path &&
         (albumId === null || Number(file.albumId) === albumId),
     )

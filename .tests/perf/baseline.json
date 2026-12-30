@@ -1159,6 +1159,34 @@
       "users"
     ]
   },
+  "low-bitrate songs": {
+    "queries": {
+      "cold": 20,
+      "warm": 20
+    },
+    "rows": {
+      "cold": 6,
+      "warm": 6
+    },
+    "sorts": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 120,
+    "scans": []
+  },
+  "low-bitrate replacement stale confirmation": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "rows": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 60,
+    "scans": []
+  },
   "friend library settings": {
     "queries": {
       "cold": 5,

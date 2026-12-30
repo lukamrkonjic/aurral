@@ -22,7 +22,7 @@ import { isInLibraryFolder } from "./downloadJobs/reviewFiles.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
-import { isQualityUpgrade } from "./qualityProfileModel.ts";
+import { isQualityUpgrade, getQualityTier } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import type { ReleaseManifest } from "./releaseManifest.ts";
 import { hasUsableSearchCandidates } from "./trackMatching/index.ts";
@@ -94,7 +94,13 @@ const toResult = (track: DeemixTrack) => ({
 function refuseUnusableUpgrade(upgrade: Upgrade) {
   if (!upgrade) return;
   const tier = deemix().getQualityTierId();
-  if (isQualityUpgrade({ tier }, upgrade.currentTier, getQualityProfile())) return;
+  const kbps = getQualityTier(tier)?.bitrate;
+  if (kbps && upgrade.minimumKbps && kbps < upgrade.minimumKbps)
+    throw new DownloadSourceError(
+      `deemix is set to ${kbps} kbps, below the ${upgrade.minimumKbps} kbps target`,
+    );
+  if (isQualityUpgrade({ tier }, upgrade.currentTier, getQualityProfile(upgrade.minimumKbps)))
+    return;
   throw new DownloadSourceError(
     `deemix downloads ${tier || "an unknown tier"}, which is not an upgrade over ${
       upgrade.currentTier || "the current file"

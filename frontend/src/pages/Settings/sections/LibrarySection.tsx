@@ -33,6 +33,7 @@ import {
   SettingsServiceRow,
   useSettingsItem,
 } from "../SettingsLayout";
+import { LowBitratePage } from "./LowBitratePage";
 import "./library.css";
 import { readApiError } from "../../../utils/api/errors.ts";
 
@@ -626,6 +627,7 @@ export function LibrarySection() {
       </SettingsPage>
     );
   if (item === "add-folder") return <AddReadOnlyFolder />;
+  if (item === "low-bitrate" && hasFeature("lowBitrateFiles")) return <LowBitratePage />;
   if (item === "playlist-files")
     return (
       <SettingsPage title="Playlist files" back="Library">
@@ -642,6 +644,7 @@ export function LibrarySection() {
 }
 
 function LibraryFileSettings({ item }: { item: string | null }) {
+  const { hasFeature } = useAuth();
   const files = useLibraryFiles();
   const operationQuery = useLibraryFileOperation(files.data?.operation?.id ?? null);
   const operation = operationQuery.data || files.data?.operation || null;
@@ -677,6 +680,9 @@ function LibraryFileSettings({ item }: { item: string | null }) {
           name="Clean up Library"
           status={operationRowStatus(operationForKind(operation, "cleanup"))}
         />
+        {hasFeature("lowBitrateFiles") ? (
+          <SettingsServiceRow to="library/low-bitrate" name="Low-bitrate songs" />
+        ) : null}
         <SettingsServiceRow
           to="library/playlist-files"
           name="Playlist files"

@@ -9,6 +9,7 @@ import {
   retryTrackDownloads,
 } from "../albumJobs.ts";
 import { syncStaticPlaylistImportHere } from "../importLists/importListSync.ts";
+import { queueLowBitrateReplacements } from "../libraryFiles/lowBitrateReplacement.ts";
 import { queueQualityUpgrade } from "../qualityProfileService.ts";
 import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
 import { downloadTracker } from "./downloadTracker.ts";
@@ -46,6 +47,7 @@ export const downloadOwnerCommands = {
   waitForIdle: () => worker.waitForIdle(),
   pruneOrphanedJobState: worker.pruneOrphanedJobState.bind(worker),
   scheduleReuseLinkRepair: worker.scheduleReuseLinkRepair.bind(worker),
+  queueLowBitrateReplacements,
   queueQualityUpgradeForJob: (jobId: string) => queueQualityUpgrade(downloadTracker.getJob(jobId)),
   clearPendingByPlaylist: downloadTracker.clearPendingByPlaylistType.bind(downloadTracker),
   enqueueManualMissingSelection: downloadTracker.enqueueManualSelection.bind(downloadTracker),

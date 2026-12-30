@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { QUALITY_TIERS } from "../../lib/qualityTiers.ts";
 import { dbHelpers } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { lenient } from "../db/helpers/storedSchemas.ts";
@@ -8,6 +9,7 @@ import {
   downloadTracker,
   type DownloadJob,
   type DownloadJobState,
+  type UpgradeTarget,
 } from "./downloadJobs/downloadTracker.ts";
 import {
   classifyAudioQuality,
@@ -23,6 +25,7 @@ export type QualityJob = DownloadJobState &
     DownloadJob,
     | "id"
     | "upgradeForJobId"
+    | "upgradeTarget"
     | "albumMbid"
     | "artistName"
     | "trackName"
@@ -44,9 +47,23 @@ export type QualityJob = DownloadJobState &
 
 export type QualityProfile = ReturnType<typeof getQualityProfile>;
 
-export function getQualityProfile() {
+export function getQualityProfile(minimumKbps?: number) {
   const settings = dbOps.getSettings();
-  return normalizeQualityProfile(settings.qualityProfile, settings.integrations.slskd);
+  const profile = normalizeQualityProfile(settings.qualityProfile, settings.integrations.slskd);
+  if (!minimumKbps) return profile;
+  // A targeted search uses its own cutoff, including when a very low
+  // bitrate has no current tier. 160 kbps falls inside the 128 tier.
+  const floor = Math.max(
+    0,
+    ...QUALITY_TIERS.map((t) => t.bitrate ?? 0).filter((k) => k <= minimumKbps),
+  );
+  const enabled = profile.order.filter((id) => {
+    const tier = getQualityTier(id);
+    return (
+      profile.enabled.includes(id) && (tier?.family === "flac" || (tier?.bitrate ?? 0) >= floor)
+    );
+  });
+  return { ...profile, enabled, cutoff: enabled.at(-1) ?? profile.cutoff };
 }
 
 export function isAurralOwnedPath(
@@ -124,14 +141,40 @@ export function classifyLibraryFileQuality(
   );
 }
 
+export function meetsUpgradeTarget(
+  current: DownloadJob | null | undefined,
+  target: UpgradeTarget,
+  quality: ReturnType<typeof classifyAudioQuality> | null | undefined,
+) {
+  return (
+    current?.status === "done" &&
+    current.finalPath === target.original.path &&
+    current.qualityFormat !== "flac" &&
+    Number(current.qualityBitrateKbps) > 0 &&
+    Number(current.qualityBitrateKbps) < target.minimumKbps &&
+    !!quality?.tier &&
+    (quality.format === "flac" || (quality.bitrateKbps ?? 0) >= target.minimumKbps)
+  );
+}
+
 function upgradeRejectionReason(
   upgradeForJobId: string | null | undefined,
   manualReplacementSearch: boolean,
   quality: ReturnType<typeof classifyAudioQuality>,
   profile: QualityProfile,
+  lossless: boolean,
 ) {
   if (!upgradeForJobId || manualReplacementSearch) return null;
   const current = downloadTracker.getJob(upgradeForJobId);
+  const target = downloadTracker.findActiveUpgradeJob(current)?.upgradeTarget;
+  if (target) {
+    // A filename alone cannot establish that the candidate is lossless.
+    if (quality.format === "flac" && !lossless)
+      return "quality-unknown: file could not be verified as lossless";
+    return meetsUpgradeTarget(current, target, quality)
+      ? null
+      : `quality-below-target: requires at least ${target.minimumKbps} kbps or lossless`;
+  }
   if (current && isQualityUpgrade(quality, current.qualityTier, profile)) return null;
   return `quality-not-an-upgrade: current=${current?.qualityTier || "unknown"}, candidate=${quality.tier}`;
 }
@@ -162,6 +205,7 @@ export function validateParsedQuality(
     options.manualReplacementSearch === true || options.manualSelection === true,
     quality,
     profile,
+    parsed?.format?.lossless === true,
   );
   if (upgradeReason) return { valid: false, quality, reason: upgradeReason };
   return { valid: true, quality, reason: null };

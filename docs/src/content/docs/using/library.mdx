@@ -115,3 +115,15 @@ When one of your files is better than the Library's copy, choose **Replace** nex
 ## Clean up the Library
 
 If you dropped files directly into your Library folder by hand, run **Settings > Library > Clean up Library**. Aurral organizes them into `Artist/Album/07 - Title`, fills in missing MusicBrainz tags, separates same-named albums by year, and flags duplicate copies so you can keep the higher-quality file. Favorites, play counts, and playlists follow each file automatically. Read-only folders are never touched.
+
+## Find and replace low-bitrate songs
+
+In **Settings > Library > Low-bitrate songs**, choose **List songs below** to see lossy files below that bitrate, lowest first. Variable-bitrate files show their average. The list excludes lossless files and read-only sources.
+
+As an admin, you can select a configured download provider that supports quality upgrades and a minimum replacement bitrate. For example, list songs below 128 kbps and look for copies at 320 kbps or higher. FLAC also qualifies when enabled. Only the selected provider is used. Your automatic upgrade settings stay the same.
+
+Back up your music separately before you begin. Successful replacements are permanent. Use only music you have permission to download.
+
+1. Use the search button beside one song to try it first.
+2. To include every page, choose **Search and replace** and check the number of songs before confirming.
+3. Open **Activity** to follow the jobs. Unwatched, missing or changed files are skipped. A song stays in the list until a matching upgrade succeeds and the Library refreshes.

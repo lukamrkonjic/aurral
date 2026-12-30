@@ -78,7 +78,7 @@ export type AlbumResult = v.InferOutput<typeof albumResult>;
 
 export type ResolvedTrack = ReturnType<typeof resolveTrack>;
 export type AlbumQuery = Awaited<ReturnType<typeof albumQuery>>;
-export type Upgrade = { currentTier: string | null } | null;
+export type Upgrade = { currentTier: string | null; minimumKbps?: number } | null;
 
 // A failure the source expects, like a search that found nothing or a client
 // that rejected the download. The pipeline moves on to the next result or

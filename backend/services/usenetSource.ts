@@ -31,6 +31,7 @@ import {
   orderAdvertisedQualityCandidates,
 } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
+
 import { releaseIdentity } from "./tidarrClient.ts";
 import { isUsenetClientKey, type NzbSourceId } from "./usenetClientCommon.ts";
 
@@ -137,6 +138,8 @@ function pendingDownload(id: string) {
   return { client: getUsenetClient(key), nzbId };
 }
 
+const searchProfile = (upgrade: Upgrade) => getQualityProfile(upgrade?.minimumKbps);
+
 function nzbSource(id: NzbSourceId) {
   const tidarr = id === "tidarr";
   const label = tidarr ? "Tidarr" : "Usenet";
@@ -171,7 +174,7 @@ function nzbSource(id: NzbSourceId) {
       return prowlarrClient.search(query);
     };
     const quality = {
-      profile: getQualityProfile(),
+      profile: searchProfile(upgrade),
       currentTier: upgrade?.currentTier ?? null,
       upgrade: upgrade !== null,
       readName: (entry: { raw: { release: UsenetRelease } }) => entry.raw.release.title,

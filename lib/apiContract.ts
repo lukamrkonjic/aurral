@@ -77,6 +77,8 @@ export const API_FEATURES = [
   "deezerClipFallback",
   "playlistRadio",
   "scopedDownloadState",
+  "lowBitrateFiles",
+  "lowBitrateReplacement",
   "connectBackups",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,

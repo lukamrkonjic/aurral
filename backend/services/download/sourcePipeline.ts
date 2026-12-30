@@ -225,6 +225,8 @@ class Step {
 
   get upgrade(): Upgrade {
     if (this.payload.upgrade !== true) return null;
+    if (this.job.upgradeTarget)
+      return { currentTier: null, minimumKbps: this.job.upgradeTarget.minimumKbps };
     return {
       currentTier: downloadTracker.getJob(this.payload.upgradeForJobId)?.qualityTier ?? null,
     };

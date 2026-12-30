@@ -4,6 +4,13 @@ import { noCache } from "../../../middleware/cacheHeaders.ts";
 import { requireAdmin, requireAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
+import {
+  isDownloadOwnerProcess,
+  requestDownloadOwner,
+} from "../../../services/downloadJobs/downloadOwnerClient.ts";
+import { queueLowBitrateReplacements } from "../../../services/libraryFiles/lowBitrateReplacement.ts";
+import { invalidateRequestsCache } from "../../requests.ts";
+import { listLowBitrateFiles } from "../../../services/libraryFiles/lowBitrate.ts";
 import { checkIngestSource } from "../../../services/libraryFiles/ingest.ts";
 import {
   cancelLibraryFileOperation,
@@ -72,6 +79,35 @@ const ingestInput = v.object({
   mode: v.optional(v.string()),
   monitor: v.optional(v.string()),
   fillTags: v.optional(v.boolean()),
+});
+
+const wholeNumber = (lowest: number, highest: number) =>
+  v.pipe(
+    v.string(),
+    v.transform(Number),
+    v.number(),
+    v.integer(),
+    v.minValue(lowest),
+    v.maxValue(highest),
+  );
+const bitrate = v.picklist([128, 160, 192, 256, 320]);
+const replacementInput = v.pipe(
+  v.strictObject({
+    minimum: bitrate,
+    targetKbps: bitrate,
+    sourceId: v.pipe(v.string(), v.nonEmpty(), v.maxLength(256)),
+    snapshot: v.pipe(v.string(), v.nonEmpty(), v.maxLength(64)),
+    fileId: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+  }),
+  v.check(
+    ({ minimum, targetKbps }) => targetKbps >= minimum,
+    "Choose a target at or above the minimum.",
+  ),
+);
+const lowBitrateQuery = v.object({
+  minimum: v.optional(wholeNumber(1, 10_000), "320"),
+  limit: v.optional(wholeNumber(1, 200), "50"),
+  offset: v.optional(wholeNumber(0, 10_000_000), "0"),
 });
 
 const itemsQuery = v.object({
@@ -153,6 +189,31 @@ export default new Hono<AppEnv>()
       return sendError(c, error);
     }
   })
+  .get(
+    "/files/low-bitrate",
+    requireAuth,
+    requireAdmin,
+    noCache,
+    validate("query", lowBitrateQuery),
+    (c) => c.json(listLowBitrateFiles(c.req.valid("query")), 200),
+  )
+  .post(
+    "/files/low-bitrate",
+    requireAuth,
+    requireAdmin,
+    validate("json", replacementInput),
+    async (c) => {
+      const input = c.req.valid("json");
+      const result = isDownloadOwnerProcess()
+        ? await queueLowBitrateReplacements(input)
+        : await requestDownloadOwner("queueLowBitrateReplacements", [input], {
+            timeoutMs: 10 * 60 * 1000,
+          });
+      if ("error" in result) return c.json(result, 409);
+      if (result.queued) invalidateRequestsCache();
+      return c.json(result, 200);
+    },
+  )
   .get("/files/operations/:id", requireAuth, requireAdmin, noCache, (c) => {
     const operation = getLibraryFileOperationStatus(c.req.param("id"));
     if (!operation) return operationNotFound(c);

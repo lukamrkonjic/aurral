@@ -11,6 +11,7 @@ import {
   downloadTracker,
   type HeldForReviewDraft,
   NO_RELEASE_REASON,
+  sameUpgradeTarget,
   type DownloadJob,
   type JobFields,
 } from "./downloadJobs/downloadTracker.ts";
@@ -61,9 +62,10 @@ const NO_RELEASE_FILLED_REASON = "No release from this source filled the missing
 const albumGroupJobIds = (payload: AlbumGrabPayload) => payload.albumGroupJobIds || [payload.jobId];
 
 const sameRequest = (job: DownloadJob, leader: DownloadJob) =>
-  leader.upgradeForJobId
+  sameUpgradeTarget(job, leader) &&
+  (leader.upgradeForJobId
     ? Boolean(job.upgradeForJobId)
-    : (job.requestGroupId || null) === (leader.requestGroupId || null);
+    : (job.requestGroupId || null) === (leader.requestGroupId || null));
 
 export function albumGrabJobs(payload: AlbumGrabPayload): DownloadJob[] {
   const leader = downloadTracker.getJob(payload.jobId);

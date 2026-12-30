@@ -8,6 +8,8 @@ import {
   writeImportedFileMetadata,
 } from "../downloadUtils.ts";
 import { recordPipelineJobSuccess, refreshCompletedPipelinePlaylist } from "../pipelineHelpers.ts";
+import { finalizeQualityUpgradeSuccess } from "../qualityUpgradeOutcome.ts";
+import { validateDownloadedTrackFile } from "../trackMatching/postDownloadValidator.ts";
 import { classifyQualityJob } from "../qualityProfileService.ts";
 import { parseFile } from "../musicMetadata.ts";
 import { isSameCoreAlbum } from "./deemixSearch.ts";
@@ -71,12 +73,26 @@ export async function approveBlockedJob(jobId: string) {
   const finalPath = finalPathForJob(job, path.extname(sourcePath).toLowerCase() || ".mp3");
   const committed = await withPipelineCommitLock(step, async () => {
     if (!getBlockedJob(job.id)) return null;
+    const validation = job.upgradeTarget
+      ? await validateDownloadedTrackFile({
+          request: job,
+          filePath: sourcePath,
+          source: job.downloadSource ?? undefined,
+        })
+      : null;
+    if (validation && (!validation.valid || job.upgradeTarget?.sourceId !== job.downloadSource)) {
+      return { committedPath: null, recorded: false };
+    }
     const committedPath = await commitDownloadedFile(sourcePath, finalPath, { job });
     await writeImportedFileMetadata(committedPath, buildResolvedJobTrack(job), {
       source: job.downloadSource || "downloads",
       jobId: job.id,
       keepSourceAlbum: await keepsReviewedDeemixAlbum(job, committedPath),
     });
+    if (validation) {
+      const upgraded = await finalizeQualityUpgradeSuccess(job, committedPath, validation.quality);
+      return { committedPath: upgraded, recorded: false };
+    }
     const recorded = await recordPipelineJobSuccess({
       downloadTracker,
       job,
@@ -87,6 +103,11 @@ export async function approveBlockedJob(jobId: string) {
   if (committed.cancelled) return { status: 409, error: "Download job was removed" };
   if (!committed.result) return { status: 404, error: "Blocked job not found" };
   const { committedPath, recorded } = committed.result;
+  if (!committedPath)
+    return {
+      status: 409,
+      error: "The original changed or this file failed the replacement checks.",
+    };
   await discardReviewFile(job);
   const { playlistId } = step;
   try {
