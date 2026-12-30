@@ -274,6 +274,22 @@ test("a check lists sure and uncertain fixes apart and changes no file", async (
   assert.ok(lookups[0]?.body.get("fingerprint")?.startsWith("AQ"));
 });
 
+test("a folder name is no album, and a wrong album tag still needs a look", async () => {
+  const tags = { artist: "Real Artist" };
+  const folder = path.join(root, "Real Artist", "Party Mix 7");
+  await makeSong(path.join(folder, "a.flac"), FIRST, { ...tags, title: "First Song" });
+  await makeSong(path.join(folder, "b.flac"), SECOND, {
+    ...tags,
+    title: "Second Song",
+    album: "Party Mix 7",
+  });
+  const operation = await check();
+  assert.equal(itemFor(operation, "a.flac").status, "proposed");
+  const mix = itemFor(operation, "b.flac");
+  assert.equal(mix.status, "uncertain");
+  assert.match(mix.reason ?? "", /does not list this song on “Party Mix 7”/u);
+});
+
 test("only approved songs change, and the album a song leaves keeps its other songs", async () => {
   const sure = await single("a.flac", FIRST, { title: "First Song", artist: "Real Artist" });
   const wrong = await single("b.flac", SECOND, { title: "Other Name", artist: "Someone" });

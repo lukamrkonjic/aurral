@@ -1,7 +1,8 @@
 import type { SoundMatch } from "../apiClients/acoustid.ts";
 import { isKnownGenre } from "../musicGenres.ts";
 import { isSameLibraryName, libraryNameKey } from "../libraryMediaStore.ts";
-import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
+import { foldDiacritics } from "../../../lib/searchText.ts";
+import { normalizeAlbumKey, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 
 const SURE_SCORE = 0.9;
 const POSSIBLE_SCORE = 0.8;
@@ -13,6 +14,7 @@ const SHARED_WORDS = 0.6;
 const UNNAMED_TITLE =
   /^(?:(?:track|audio\s*track|song)\s*[-_#]?\s*\d+|\d{1,3}|\[?(?:unknown|untitled)(?:\s+(?:title|track))?\]?)$/iu;
 const UNNAMED_ARTIST = /^\[?unknown(?:\s+artist)?\]?$/iu;
+const WEBSITE = /\bwww\.|[\p{L}\p{N}-]{2,}\.(?:com|net|org|ru|info|biz)(?![\p{L}\p{N}])/iu;
 const UNSORTED_ALBUM = /^\[?(?:unknown(?:\s+album)?|singles?|misc|various|music|downloads?)\]?$/iu;
 
 export type SongTags = {
@@ -35,17 +37,22 @@ export type SongChoice = {
 export const isUnnamedTitle = (title: string) => !title || UNNAMED_TITLE.test(title);
 export const isUnnamedArtist = (artist: string) => !artist || UNNAMED_ARTIST.test(artist);
 
-// A folder of loose songs or of one genre is not an album a song belongs to.
+// A folder of loose songs or of one genre is not an album a song belongs to,
+// and neither is the website a file came from.
 export const isUnsortedAlbum = (title: string) =>
-  !title || UNSORTED_ALBUM.test(title) || isKnownGenre(title);
+  !title || UNSORTED_ALBUM.test(title) || WEBSITE.test(title) || isKnownGenre(title);
 
-const songName = (title: string) => libraryNameKey(withoutRemasterLabel(title));
+const nameKey = (name: string) => libraryNameKey(name.replaceAll("&", " and "));
+const songName = (title: string) => nameKey(withoutRemasterLabel(title));
+const lettersOf = (key: string) => key.replace(/[^\p{L}\p{M}\p{N}]+/gu, "") || key;
 const artistLine = (match: SoundMatch) => match.artists.map(({ name }) => name).join(", ");
 const songId = (match: SoundMatch) =>
-  `${songName(match.title)}|${libraryNameKey(match.artists[0]?.name)}`;
+  [songName(match.title), nameKey(match.artists[0]?.name ?? "")].map(lettersOf).join("|");
 
+// "Im So Paid" spells "I'm So Paid", and "AC Newman" spells "A.C. Newman".
 const holds = (whole: string, part: string) =>
-  whole === part || (part.length >= SHORTEST_PARTIAL_KEY && whole.includes(part));
+  lettersOf(whole) === lettersOf(part) ||
+  (part.length >= SHORTEST_PARTIAL_KEY && whole.includes(part));
 
 const titleAgrees = (tagged: string, found: string) =>
   isUnnamedTitle(tagged) || holds(songName(tagged), songName(found));
@@ -74,10 +81,10 @@ function titleResembles(tagged: string, found: string) {
 
 function artistAgrees(tags: Pick<SongTags, "artist" | "title">, match: SoundMatch) {
   if (isUnnamedArtist(tags.artist)) return true;
-  const tagged = libraryNameKey(tags.artist);
-  const title = libraryNameKey(tags.title);
+  const tagged = nameKey(tags.artist);
+  const title = nameKey(tags.title);
   return match.artists.some(({ name }) => {
-    const found = libraryNameKey(name);
+    const found = nameKey(name);
     return Boolean(found) && (holds(tagged, found) || holds(found, tagged) || holds(title, found));
   });
 }
@@ -90,8 +97,10 @@ const titleFits = (tags: SongTags, match: SoundMatch) =>
   (artistAgrees(tags, match) && titleResembles(tags.title, match.title));
 
 function agreement(match: SoundMatch, tags: SongTags) {
-  if (tags.recordingMbid && match.recordingMbid === tags.recordingMbid.toLowerCase()) return 4;
-  return (titleFits(tags, match) ? 2 : 0) + (artistAgrees(tags, match) ? 1 : 0);
+  if (tags.recordingMbid && match.recordingMbid === tags.recordingMbid.toLowerCase()) return 5;
+  const byArtist = artistAgrees(tags, match);
+  if (byArtist && lettersOf(songName(tags.title)) === lettersOf(songName(match.title))) return 4;
+  return (titleFits(tags, match) ? 2 : 0) + (byArtist ? 1 : 0);
 }
 
 // The song a file sounds like. One sound can belong to several recordings of
@@ -156,14 +165,40 @@ export function albumRank(type: string, secondaryTypes: readonly string[]) {
   return { album: 0, ep: 1, single: 2 }[type.toLowerCase()] ?? 3;
 }
 
+const numbersIn = (title: string) => title.match(/\d+/gu)?.join(" ") ?? "";
+const performanceIn = (title: string) =>
+  title.match(/\b(?:live|unplugged|acoustic|demos?|instrumentals?)\b/iu)?.[0].toLowerCase();
+const ALBUM_LABEL =
+  /(?<=\S) (?:(?:original )?(?:soundtrack|score|ost|motion picture|(?:songs|music) from)|filmmusiken|eps?|cds|web|incl)\b.*$/u;
+const coreAlbumName = (title: string) =>
+  normalizeAlbumKey(foldDiacritics(title).replace(/\([^)]*\)|\[[^\]]*\]/gu, " ")).replace(
+    ALBUM_LABEL,
+    "",
+  );
+
+// "Submarine Soundtrack" and "Submarine (Deluxe)" name the album "Submarine",
+// while "Hits, Vol. 1" is not "Hits, Vol. 2" and "Hits (Live)" is not "Hits".
+function isNearAlbumName(left: string, right: string) {
+  const name = coreAlbumName(left);
+  return (
+    name !== "" &&
+    name === coreAlbumName(right) &&
+    numbersIn(left) === numbersIn(right) &&
+    performanceIn(left) === performanceIn(right)
+  );
+}
+
 export function orderAlbums(
   albums: SoundMatch["albums"],
   current: { releaseGroupMbid: string | null; title: string },
 ) {
-  const isCurrent = (album: SoundMatch["albums"][number]) =>
-    album.mbid === current.releaseGroupMbid?.toLowerCase() ||
-    (!isUnsortedAlbum(current.title) && isSameLibraryName(album.title, current.title));
-  const own = albums.find(isCurrent);
+  const named = !isUnsortedAlbum(current.title);
+  const own =
+    albums.find(
+      (album) =>
+        album.mbid === current.releaseGroupMbid?.toLowerCase() ||
+        (named && isSameLibraryName(album.title, current.title)),
+    ) ?? albums.find((album) => named && isNearAlbumName(album.title, current.title));
   const rest = albums
     .filter((album) => album !== own)
     .toSorted(
@@ -192,21 +227,38 @@ const WORD = /\p{L}[\p{L}\p{M}'’]*/gu;
 const KEPT_CAPITALS = /^(?:[IVX]+|DJ|MC|TV|UK|USA|EP|OK)$/u;
 const LONG_WORD = 5;
 
+const isAllCapitals = (title: string) =>
+  title === title.toUpperCase() && title !== title.toLowerCase();
+
 function isShouted(title: string) {
   const words = title.match(WORD) ?? [];
-  return (
-    title === title.toUpperCase() &&
-    title !== title.toLowerCase() &&
-    words.some((word) => word.length >= LONG_WORD)
-  );
+  return isAllCapitals(title) && words.some((word) => word.length >= LONG_WORD);
 }
+
+const withoutShouting = (title: string) =>
+  title.replace(WORD, (word) =>
+    KEPT_CAPITALS.test(word) ? word : word.charAt(0) + word.slice(1).toLowerCase(),
+  );
 
 // Titles without decorative tildes and without shouting. Short names in
 // capitals, such as "DNA.", are spelled that way.
 export function readableTitle(title: string) {
   const plain = title.replace(TILDES, " ").replace(/\s+/gu, " ").trim() || title;
-  if (!isShouted(plain)) return plain;
-  return plain.replace(WORD, (word) =>
-    KEPT_CAPITALS.test(word) ? word : word.charAt(0) + word.slice(1).toLowerCase(),
-  );
+  return isShouted(plain) ? withoutShouting(plain) : plain;
+}
+
+const baseSpelling = (title: string) => foldDiacritics(plainText(title)).toLowerCase();
+const countAccents = (title: string) =>
+  [...title.normalize("NFC")].filter((letter) => foldDiacritics(letter) !== letter).length;
+const isAllLowerCase = (title: string) => title === title.toLowerCase();
+
+// MusicBrainz decides what a song is called. When only capitals or accents
+// differ, a title keeps its own spelling unless it lost them.
+export function chooseTitle(current: string, found: string) {
+  const wanted = readableTitle(found);
+  if (!current || baseSpelling(current) !== baseSpelling(wanted)) return wanted;
+  const accents = countAccents(plainText(current)) - countAccents(plainText(wanted));
+  if (accents > 0) return isAllCapitals(current) ? withoutShouting(current) : current;
+  const lost = accents < 0 || isAllCapitals(current) || isAllLowerCase(current);
+  return lost && !isSameText(current, wanted) ? wanted : current;
 }

@@ -120,7 +120,7 @@ Clean up trusts the tags a file already has. When those are wrong or missing, ru
 
 1. Register a free [AcoustID application key](https://acoustid.org/new-application) and set it as [`ACOUSTID_API_KEY`](/admin/environment/#song-recognition). From 1 January 2027 AcoustID also asks for your own [user key](https://acoustid.org/api-key), set as `ACOUSTID_USER_KEY`.
 2. Choose **Not identified yet** or **Every song**, then **Check songs**. Checking changes nothing. You can stop it and keep what it found.
-3. Review the list. **Ready to fix** holds songs whose sound and tags agree, already ticked. **Check these first** holds songs with a doubt, such as tags that name another song. Tick the ones that are right.
+3. Review the list. **Ready to fix** holds songs whose sound and tags agree, already ticked. **Check these first** holds songs with a doubt, such as tags that name another song. Tick the ones that are right. A title that differs from MusicBrainz only in capitals or accents keeps your spelling, unless it is all capitals or all lowercase.
 4. Choose **Fix songs**. Aurral replaces the tags, renames the files, and moves them to their album's folder.
 
 A song stays on its current album when MusicBrainz lists it there. Otherwise it goes to its artist's own album before an EP, single, soundtrack or compilation. Genres you already have stay as they are. When another file already has a song's name, the file gets its tags and keeps its own name.

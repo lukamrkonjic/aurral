@@ -64,10 +64,10 @@ import { readRecording } from "./recordings.ts";
 import {
   albumRank,
   chooseSong,
+  chooseTitle,
   isSameText,
   isUnsortedAlbum,
   orderAlbums,
-  readableTitle,
   type SongChoice,
 } from "./songChoice.ts";
 import { musicBrainzTags, resolveCatalogGenresForAlbum } from "./tagFill.ts";
@@ -247,7 +247,7 @@ async function wantedTags({ group, release, track }: Placement, tags: CurrentTag
   );
   const [genre] = found.genres;
   return {
-    title: keepIfSame(tags.title, readableTitle(found.title)),
+    title: chooseTitle(tags.title, found.title),
     artist,
     artists: credits.length > 1 ? credits.map(({ name }) => name) : [artist],
     albumArtist: keepIfSame(tags.albumArtist, found.albumArtist),
@@ -387,8 +387,9 @@ async function recognizeSong(song: SongRow, tags: CurrentTags) {
   };
 }
 
-function listDoubts(choice: SongChoice, song: SongRow, sameAlbum: boolean) {
-  const album = song.album_title ?? "";
+// Without an album tag, the Library names the album after the folder, which
+// says nothing against a match.
+function listDoubts(choice: SongChoice, { album }: CurrentTags, sameAlbum: boolean) {
   if (sameAlbum || isUnsortedAlbum(album)) return choice.doubts;
   return [...choice.doubts, `MusicBrainz does not list this song on “${album}”.`];
 }
@@ -404,7 +405,7 @@ async function planChanges(
   const changes = listChanges(tags, wanted);
   const { target, note } = await planRename(song, placement, wanted, context);
   if (!changes.length && !target) return null;
-  const doubts = listDoubts(choice, song, sameAlbum);
+  const doubts = listDoubts(choice, tags, sameAlbum);
   const sure = doubts.length === 0;
   if (target) context.targets.set(libraryPathKey(target), path.resolve(song.path));
   return {

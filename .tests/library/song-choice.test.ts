@@ -4,8 +4,10 @@ import type { SoundMatch } from "../../backend/services/apiClients/acoustid.ts";
 import {
   albumRank,
   chooseSong,
+  chooseTitle,
   isSameText,
   isUnsortedAlbum,
+  orderAlbums,
   readableTitle,
 } from "../../backend/services/libraryFiles/songChoice.ts";
 
@@ -61,6 +63,39 @@ test("a slightly different spelling is the same song only by the same artist", (
   assert.equal(chooseSong(second, tags("Long Night, Part 1", "The Band"))?.doubts.length, 1);
 });
 
+test("a missing apostrophe or dot, or a written-out “and”, is not another title or artist", () => {
+  for (const [title, artist, foundTitle, foundArtist] of [
+    ["Im So Paid", "Akon", "I’m So Paid", "Akon"],
+    ["Beach Bummer", "A.C. Newman", "Beach Bummer", "AC Newman"],
+    ["You & I", "Belle & Sebastian", "You and I", "Belle and Sebastian"],
+  ] as const) {
+    const song = chooseSong([match(foundTitle, foundArtist)], tags(title, artist));
+    assert.deepEqual(song?.doubts, [], title);
+  }
+  const symbols = chooseSong([match("Midnight Drive", "!!!")], tags("Midnight Drive", "???"));
+  assert.equal(symbols?.doubts.length, 1);
+});
+
+test("a title that differs only in capitals or accents keeps the better spelling", () => {
+  for (const [current, found, chosen] of [
+    ["Highed Up w/ kloudbug", "HIGHED UP w/ kloudbug", "Highed Up w/ kloudbug"],
+    ["När Solen Går Ner", "När solen går ner", "När Solen Går Ner"],
+    ["Mišo moj", "Miso moj", "Mišo moj"],
+    ["MIŠO MOJ", "Miso moj", "Mišo Moj"],
+    ["Miso moj", "Mišo moj", "Mišo moj"],
+    ["MOJ DOM", "Moj dom", "Moj dom"],
+    ["DNA.", "DNA.", "DNA."],
+    ["FIRST SONG", "First Song", "First Song"],
+    ["first song", "First Song", "First Song"],
+    ["First Song ~", "First Song", "First Song"],
+    ["Round Whippin", "Round Whippin'", "Round Whippin'"],
+    ["Don't Stop", "Don’t Stop", "Don't Stop"],
+    ["", "First Song", "First Song"],
+  ] as const) {
+    assert.equal(chooseTitle(current, found), chosen, current);
+  }
+});
+
 test("a song is uncertain when its tags, length, or score speak against it", () => {
   const found = [match("Midnight Drive", "The Band")];
   assert.equal(chooseSong(found, tags("1.000.000 Nollor", "Someone"))?.doubts.length, 1);
@@ -85,10 +120,50 @@ test("tags decide between songs that share a sound, and without them it is uncer
   ]);
 });
 
-test("a folder of loose songs or of a genre is no album", () => {
-  for (const title of ["", "Singles", "Unknown Album", "Hip Hop", "Techno"])
+test("exact tags decide between versions of a song that share a sound", () => {
+  const found = [
+    match("Midnight Drive (live)", "The Band", { score: 0.99 }),
+    match("Midnight Drive", "The Band"),
+  ];
+  const exact = chooseSong(found, tags("midnight drive", "The Band"));
+  assert.equal(exact?.title, "Midnight Drive");
+  assert.deepEqual(exact?.doubts, []);
+  for (const title of ["Midnight Drive (Instrumental)", "Track 1"])
+    assert.equal(chooseSong(found, tags(title, "The Band"))?.doubts.length, 1, title);
+});
+
+test("a folder of loose songs, a genre, or a website is no album", () => {
+  for (const title of [
+    ...["", "Singles", "Unknown Album", "Hip Hop", "Techno"],
+    ...["HotNewHipHop.com", "www.primemusic.ru", "MYPATOGHDL.Com", "vk.com/recordchelny"],
+  ])
     assert.equal(isUnsortedAlbum(title), true, title);
-  assert.equal(isUnsortedAlbum("Discovery"), false);
+  for (const title of ["Discovery", "Vol.1", "Comfort", "Mr. Network"])
+    assert.equal(isUnsortedAlbum(title), false, title);
+});
+
+test("an album tag with extra words is still the album a song is on", () => {
+  const album = (title: string) => ({ mbid: title, title, type: "Album", secondaryTypes: [] });
+  const ownAlbum = (tagged: string, listed: string[]) =>
+    orderAlbums(listed.map(album), { releaseGroupMbid: null, title: tagged }).own?.title;
+  for (const [tagged, listed] of [
+    ["Submarine Soundtrack", "Submarine"],
+    ["Submarine - Original Songs From The Film", "Submarine"],
+    ["La Même Pour Moi EP", "La Meme Pour Moi"],
+    ["Prime Mover (Extended Versions)", "Prime Mover"],
+    ["Life of Benefits EP - Kraftek", "Life Of Benefits EP"],
+  ] as const) {
+    assert.equal(ownAlbum(tagged, ["Hits", listed]), listed, tagged);
+  }
+  assert.equal(ownAlbum("Hits Live", ["Hits", "Hits Live"]), "Hits Live");
+  assert.equal(ownAlbum("Hits, Vol. 1", ["Hits, Vol. 2"]), undefined);
+  for (const [tagged, listed] of [
+    ["Love Actually Soundtrack", "Love"],
+    ["Hits (Live)", "Hits"],
+    ["One Tree Hill", "Everything All the Time"],
+  ] as const) {
+    assert.equal(ownAlbum(tagged, [listed]), undefined, tagged);
+  }
 });
 
 test("an artist's album comes before singles, soundtracks, and compilations", () => {
