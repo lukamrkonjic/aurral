@@ -1,0 +1,110 @@
+name: NAS image
+on:
+  push:
+    branches: [nas]
+    tags: ["nas-build-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nas-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository != 'lklynet/aurral' && (github.ref == 'refs/heads/nas' || startsWith(github.ref, 'refs/tags/nas-build-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-ffmpeg
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28
+        with:
+          node-version-file: .nvmrc
+          cache: true
+          cache-toolchain: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp run check
+      - run: vp run test
+      - run: vp run test:integration
+
+  image:
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify the release and fork
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=cc1037e6e3255a9630ec5bb88ff6dc54280005a6
+          git merge-base --is-ancestor "$base" HEAD
+          # Refuse to label a build as the original release after a schema change.
+          git diff --quiet "$base" HEAD -- backend/config backend/db/rows.ts backend/docker-entrypoint.sh
+          path="ghcr.io/${GITHUB_REPOSITORY,,}-nas"
+          sha=$(git rev-parse HEAD)
+          {
+            echo "REPOSITORY_PATH=$path"
+            echo "IMAGE=$path:sha-$sha"
+            echo "SOURCE_REVISION=$sha"
+          } >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Build the Synology image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          no-cache-filters: runtime
+          load: true
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SOURCE_REVISION }}
+            org.opencontainers.image.version=3.5.2
+          build-args: |
+            APP_VERSION=3.5.2
+            GITHUB_REPO=${{ github.repository }}
+            RELEASE_CHANNEL=stable
+          cache-from: type=gha,scope=nas-amd64
+          cache-to: type=gha,mode=max,scope=nas-amd64
+      - name: Test with an empty, disposable configuration
+        run: bash .github/scripts/smoke-image.sh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish only the tested image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/nas-push.log"
+          digest=$(awk '$2 == "digest:" {print $3}' "$RUNNER_TEMP/nas-push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          {
+            echo '### Tested NAS image'
+            echo
+            echo "Commit \`$SOURCE_REVISION\` on Aurral 3.5.2 (linux/amd64)."
+            echo
+            echo 'Pull before scheduling downtime.'
+            printf '~~~sh\nsudo docker pull %s@%s\n~~~\n' "$REPOSITORY_PATH" "$digest"
+            echo 'Replace just the image entry in the existing Compose service.'
+            printf '~~~yaml\n    image: %s@%s\n~~~\n' "$REPOSITORY_PATH" "$digest"
+          } >> "$GITHUB_STEP_SUMMARY"
