@@ -70,6 +70,13 @@ Set most options in the web UI. Use these variables in your Compose file when yo
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `METADATA_BASE_URL` | The address of your own metadata server (defaults to AurralBrainz at `https://data.aurral.org`). A **Base URL** set in **Settings > Metadata** takes precedence. See [Metadata and search](/integrations/metadata/). |
 
+## Song recognition
+
+| Variable            | Purpose                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACOUSTID_API_KEY`  | Your AcoustID application key, which turns on [Fix songs](/using/library/#fix-songs-with-wrong-or-missing-details). Register one for free at [acoustid.org](https://acoustid.org/new-application). |
+| `ACOUSTID_USER_KEY` | Your personal AcoustID [user key](https://acoustid.org/api-key). AcoustID needs it for lookups from 1 January 2027.                                                                                |
+
 ## Logging
 
 | Variable              | Purpose                                                                                                                                                                                                                              |

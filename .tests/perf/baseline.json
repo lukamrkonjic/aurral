@@ -1187,6 +1187,22 @@
     "bytes": 60,
     "scans": []
   },
+  "duplicate songs": {
+    "queries": {
+      "cold": 10,
+      "warm": 10
+    },
+    "bytes": 154,
+    "scans": []
+  },
+  "song fixer and low-bitrate songs": {
+    "queries": {
+      "cold": 12,
+      "warm": 12
+    },
+    "bytes": 161,
+    "scans": []
+  },
   "friend library settings": {
     "queries": {
       "cold": 5,

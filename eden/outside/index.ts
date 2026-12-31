@@ -1,3 +1,4 @@
+import { acoustid } from "./acoustid.ts";
 import { deezer } from "./deezer.ts";
 import { listenbrainz } from "./listenbrainz.ts";
 import { lrclib, places } from "./local.ts";
@@ -7,7 +8,7 @@ import { youtube } from "./youtube.ts";
 
 // Every outside service Eden answers for. A host that is not here gets a 502.
 export const outsideByHost = new Map<string, Outside>(
-  [deezer, listenbrainz, lrclib, musicbrainz, places, youtube].flatMap((service) =>
+  [acoustid, deezer, listenbrainz, lrclib, musicbrainz, places, youtube].flatMap((service) =>
     service.hosts.map((host) => [host, service]),
   ),
 );

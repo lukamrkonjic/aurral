@@ -279,6 +279,16 @@ const SYSTEM_TASKS = {
       await retryStaleReviews();
     },
   },
+  "library-upkeep": {
+    queue: "system",
+    label: "Automatic song fixes and duplicates",
+    description: "Fixes new songs and merges new duplicates when you turn this on in Library.",
+    schedule: { everyMs: 15 * MINUTE },
+    async run() {
+      const { runLibraryUpkeep } = await import("../libraryFiles/upkeep.ts");
+      await runLibraryUpkeep();
+    },
+  },
   "quality-upgrade-check": {
     queue: "system",
     schedule: { everyMs: HOUR, priority: -10 },

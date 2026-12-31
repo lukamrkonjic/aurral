@@ -645,6 +645,16 @@ const repointPlaylistAlbumTrackStmt = db.prepare<[number, number, number]>(`
   SET library_track_id = ?
   WHERE library_track_id = ? AND library_album_id = ?
 `);
+const listEntriesOfFileStmt = db
+  .prepare<{ track: number; album: number | null; onlyFile: number; jobs: string }, string>(
+    `SELECT membership_id FROM playlist_tracks
+     WHERE canonical_job_id IN (SELECT value FROM json_each(@jobs))
+       OR (library_track_id = @track AND (@onlyFile = 1 OR library_album_id = @album))`,
+  )
+  .pluck();
+const pointEntryAtFileStmt = db.prepare<[number, number | null, string]>(
+  "UPDATE playlist_tracks SET library_track_id = ?, library_album_id = ? WHERE membership_id = ?",
+);
 const repointPlaylistAlbumStmt = db.prepare<[number, number]>(`
   UPDATE playlist_tracks
   SET library_album_id = ?
@@ -1183,6 +1193,40 @@ export const flowPlaylistConfig = {
       invalidateFlowPlaylistConfigCache();
     }
     return result.changes;
+  },
+
+  // Entries that play one file: through its download, or through its track when
+  // they name its album or the track has no other file.
+  listEntriesOfLibraryFile({
+    trackId,
+    albumId,
+    onlyFile,
+    jobIds,
+  }: {
+    trackId: number;
+    albumId: number | null;
+    onlyFile: boolean;
+    jobIds: string[];
+  }) {
+    return listEntriesOfFileStmt.all({
+      track: trackId,
+      album: albumId,
+      onlyFile: Number(onlyFile),
+      jobs: JSON.stringify(jobIds),
+    });
+  },
+
+  // An entry keeps its own title and artist, so a playlist that follows a
+  // source still matches it.
+  pointEntriesAtLibraryFile(membershipIds: string[], trackId: number, albumId: number | null) {
+    let changes = 0;
+    for (const id of membershipIds)
+      changes += pointEntryAtFileStmt.run(trackId, albumId, id).changes;
+    if (changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return changes;
   },
 
   repointLibraryAlbum(fromAlbumId: number, toAlbumId: number) {

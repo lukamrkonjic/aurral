@@ -34,6 +34,8 @@ import {
   useSettingsItem,
 } from "../SettingsLayout";
 import { LowBitratePage } from "./LowBitratePage";
+import { DuplicatesPage } from "./DuplicatesPage";
+import { SongFixPage } from "./SongFixPage";
 import "./library.css";
 import { readApiError } from "../../../utils/api/errors.ts";
 
@@ -615,6 +617,12 @@ function operationForKind(
   return operation?.kind === kind ? operation : null;
 }
 
+const SONG_TOOLS = [
+  { id: "fix-songs", feature: "songFixer", Page: SongFixPage },
+  { id: "duplicates", feature: "duplicateSongs", Page: DuplicatesPage },
+  { id: "low-bitrate", feature: "lowBitrateFiles", Page: LowBitratePage },
+] as const;
+
 export function LibrarySection() {
   const item = useSettingsItem();
   const { hasFeature } = useAuth();
@@ -627,7 +635,8 @@ export function LibrarySection() {
       </SettingsPage>
     );
   if (item === "add-folder") return <AddReadOnlyFolder />;
-  if (item === "low-bitrate" && hasFeature("lowBitrateFiles")) return <LowBitratePage />;
+  const tool = SONG_TOOLS.find(({ id }) => id === item);
+  if (tool && hasFeature(tool.feature)) return <tool.Page />;
   if (item === "playlist-files")
     return (
       <SettingsPage title="Playlist files" back="Library">
@@ -643,8 +652,48 @@ export function LibrarySection() {
   return <LibraryFileSettings item={item} />;
 }
 
-function LibraryFileSettings({ item }: { item: string | null }) {
+function ToolsGroup({ operation }: { operation: FileOperation | null }) {
   const { hasFeature } = useAuth();
+  return (
+    <SettingsGroup title="Tools">
+      <SettingsServiceRow
+        to="library/import"
+        name="Import a folder"
+        status={operationRowStatus(operationForKind(operation, "ingest"))}
+      />
+      <SettingsServiceRow
+        to="library/cleanup"
+        name="Clean up Library"
+        status={operationRowStatus(operationForKind(operation, "cleanup"))}
+      />
+      {hasFeature("songFixer") ? (
+        <SettingsServiceRow
+          to="library/fix-songs"
+          name="Fix songs"
+          status={operationRowStatus(operationForKind(operation, "fix"))}
+        />
+      ) : null}
+      {hasFeature("duplicateSongs") ? (
+        <SettingsServiceRow
+          to="library/duplicates"
+          name="Duplicate songs"
+          status={operationRowStatus(operationForKind(operation, "duplicates"))}
+        />
+      ) : null}
+      {hasFeature("lowBitrateFiles") ? (
+        <SettingsServiceRow to="library/low-bitrate" name="Low-bitrate songs" />
+      ) : null}
+      <SettingsServiceRow
+        to="library/playlist-files"
+        name="Playlist files"
+        status={{ label: "M3U" }}
+      />
+      <FriendLibrariesRow />
+    </SettingsGroup>
+  );
+}
+
+function LibraryFileSettings({ item }: { item: string | null }) {
   const files = useLibraryFiles();
   const operationQuery = useLibraryFileOperation(files.data?.operation?.id ?? null);
   const operation = operationQuery.data || files.data?.operation || null;
@@ -669,27 +718,7 @@ function LibraryFileSettings({ item }: { item: string | null }) {
     <SettingsPage title="Library">
       <FoldersGroup />
       <MonitoringGroup />
-      <SettingsGroup title="Tools">
-        <SettingsServiceRow
-          to="library/import"
-          name="Import a folder"
-          status={operationRowStatus(operationForKind(operation, "ingest"))}
-        />
-        <SettingsServiceRow
-          to="library/cleanup"
-          name="Clean up Library"
-          status={operationRowStatus(operationForKind(operation, "cleanup"))}
-        />
-        {hasFeature("lowBitrateFiles") ? (
-          <SettingsServiceRow to="library/low-bitrate" name="Low-bitrate songs" />
-        ) : null}
-        <SettingsServiceRow
-          to="library/playlist-files"
-          name="Playlist files"
-          status={{ label: "M3U" }}
-        />
-        <FriendLibrariesRow />
-      </SettingsGroup>
+      <ToolsGroup operation={operation} />
       {files.isError ? (
         <SettingsGroup>
           <SettingsNote tone="warning">

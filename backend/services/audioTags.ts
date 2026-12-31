@@ -67,7 +67,7 @@ export type AudioTagField = keyof typeof FIELDS;
 
 const isAudioTagField = (field: string): field is AudioTagField => Object.hasOwn(FIELDS, field);
 
-const AUDIO_TAG_FIELDS: AudioTagField[] = Object.keys(FIELDS).filter(isAudioTagField);
+export const AUDIO_TAG_FIELDS: AudioTagField[] = Object.keys(FIELDS).filter(isAudioTagField);
 
 export class UnsupportedTagFormatError extends Error {
   declare code: string;

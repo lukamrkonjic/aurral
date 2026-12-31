@@ -57,35 +57,70 @@ function jobMetadata(filePath: string) {
     : null;
 }
 
-async function rekeyMediaFromTags(
-  media: NonNullable<ReturnType<typeof getLibraryMediaFile>>,
-  current: string,
-  root: string,
-  enrichment: ReturnType<typeof jobMetadata>,
-) {
-  const metadata = await parseFile(current, { skipCovers: true });
-  const record = buildMetadataRecord(applyMetadataEnrichment(metadata, enrichment), current, root);
-  const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid);
+type MediaFile = NonNullable<ReturnType<typeof getLibraryMediaFile>>;
+
+function hasOtherFile(key: "album_id" | "track_id", media: MediaFile) {
+  return Boolean(
+    db
+      .prepare<[number | null, number]>(
+        `SELECT 1 FROM library_media_files WHERE ${key} = ? AND id != ? AND available = 1 LIMIT 1`,
+      )
+      .get(media[key], media.id),
+  );
+}
+
+function findNamedAlbum(media: MediaFile, albumName: string) {
   const artistId = db
     .prepare<[number | null], Pick<LibraryAlbumsRow, "artist_id">>(
       "SELECT artist_id FROM library_albums WHERE id = ?",
     )
     .get(media.album_id)?.artist_id;
+  return artistId ? findLibraryAlbumByArtistTitle(artistId, albumName) : null;
+}
+
+async function rekeyMediaFromTags(
+  media: MediaFile,
+  current: string,
+  root: string,
+  enrichment: ReturnType<typeof jobMetadata>,
+  leavesOthers: boolean,
+) {
+  const keepsRow = (key: "album_id" | "track_id") => !leavesOthers || !hasOtherFile(key, media);
+  const metadata = await parseFile(current, { skipCovers: true });
+  const record = buildMetadataRecord(applyMetadataEnrichment(metadata, enrichment), current, root);
+  const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid);
   const namedAlbum =
-    !record.releaseGroupMbid && !record.albumMbid && artistId
-      ? findLibraryAlbumByArtistTitle(artistId, record.albumName)
-      : null;
+    !record.releaseGroupMbid && !record.albumMbid ? findNamedAlbum(media, record.albumName) : null;
   const albumKey = (releaseAlbum || namedAlbum)?.identity_key || record.albumKey;
-  if (media.album_id && albumKey) rekeyLibraryAlbum(media.album_id, albumKey);
-  if (record.trackKey) rekeyLibraryTrack(media.track_id, record.trackKey);
+  if (media.album_id && albumKey && keepsRow("album_id"))
+    rekeyLibraryAlbum(media.album_id, albumKey);
+  if (record.trackKey && keepsRow("track_id")) rekeyLibraryTrack(media.track_id, record.trackKey);
+}
+
+function unlinkFormerAlbum(
+  before: MediaFile | null | undefined,
+  after: MediaFile | null | undefined,
+  leavesOthers: boolean,
+) {
+  if (!before?.album_id || !after) return;
+  if (after.album_id && before.album_id !== after.album_id) {
+    unlinkLibraryAlbumTrackWithoutMedia(before.album_id, after.track_id);
+  }
+  if (leavesOthers && before.track_id !== after.track_id) {
+    unlinkLibraryAlbumTrackWithoutMedia(before.album_id, before.track_id);
+  }
 }
 
 // An upgraded file with new identity tags keeps the Library's track and
 // album rows, with their favorites, play counts, and monitoring, under the
-// identity the scan now reads.
+// identity the scan now reads. A file that leaves an album or track it shares
+// with other files leaves those rows to them.
 export async function adoptLibraryFileIdentity(
   filePath: string,
-  { previousPath = filePath }: { previousPath?: string } = {},
+  {
+    previousPath = filePath,
+    leavesOthers = false,
+  }: { previousPath?: string; leavesOthers?: boolean } = {},
 ) {
   const root = path.resolve(resolveDownloadRoot());
   const current = path.resolve(filePath);
@@ -93,7 +128,7 @@ export async function adoptLibraryFileIdentity(
   if (previous !== current) moveLibraryMediaFilePath("aurral", previous, current);
   const media = getLibraryMediaFile({ source: "aurral", path: current });
   const enrichment = jobMetadata(current);
-  if (media) await rekeyMediaFromTags(media, current, root, enrichment);
+  if (media) await rekeyMediaFromTags(media, current, root, enrichment, leavesOthers);
   const before = getLibraryMediaFile({ source: "aurral", path: current });
   await scanMusicRoot({
     rootPath: root,
@@ -106,8 +141,5 @@ export async function adoptLibraryFileIdentity(
       readOnlyRoots: readOnlyFolderPaths(),
     }),
   });
-  const after = getLibraryMediaFile({ source: "aurral", path: current });
-  if (before?.album_id && after?.album_id && before.album_id !== after.album_id) {
-    unlinkLibraryAlbumTrackWithoutMedia(before.album_id, after.track_id);
-  }
+  unlinkFormerAlbum(before, getLibraryMediaFile({ source: "aurral", path: current }), leavesOthers);
 }
