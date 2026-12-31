@@ -30,10 +30,19 @@ const libraryView = async (
   { search, userId }: RouteContext,
 ) => {
   if (search.get("preview") === "1" || view.section === "album-artists") return [];
-  const { libraryListParams, libraryViewQueryOptions, readLibraryChoice, resolveLibrarySection } =
-    await import("../utils/libraryViewQuery.ts");
+  const {
+    artistSongOrder,
+    libraryListParams,
+    libraryViewQueryOptions,
+    readLibraryChoice,
+    resolveLibrarySection,
+  } = await import("../utils/libraryViewQuery.ts");
   const { albumId, artistId } = view;
-  if (albumId || artistId) return [prefetchable(libraryViewQueryOptions({ albumId, artistId }))];
+  if (albumId) return [prefetchable(libraryViewQueryOptions({ albumId }))];
+  if (artistId) {
+    const order = artistSongOrder(readLibraryChoice(userId, "sort", "artist-songs"));
+    return [prefetchable(libraryViewQueryOptions({ artistId, ...order }))];
+  }
   const section = resolveLibrarySection(view.section);
   const params = libraryListParams(section, search, readLibraryChoice(userId, "sort", section));
   return [

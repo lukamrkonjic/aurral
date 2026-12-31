@@ -81,6 +81,25 @@ test("a Library list keeps the user's last sort and view unless the address name
   assert.equal(viewOf("", null), "grid");
 });
 
+test("playlists and an artist's songs keep the last sort too, and Library opens on Tracks", async () => {
+  const { artistSongOrder, resolveLibrarySection } =
+    await import("../../frontend/src/utils/libraryViewQuery.ts");
+  const { readPlaylistSort } = await import("../../frontend/src/utils/playlistOrder.ts");
+  const playlists = (search: string, remembered: string | null) =>
+    readPlaylistSort(new URLSearchParams(search), remembered);
+
+  assert.deepEqual(playlists("folder=Rock", "name:desc"), { sort: "name", direction: "desc" });
+  assert.deepEqual(playlists("sort=name", "name:desc"), playlists("sort=name", null));
+  assert.deepEqual(playlists("", "gone:desc").sort, playlists("", null).sort);
+
+  assert.deepEqual(artistSongOrder("newest:desc"), { sort: "newest", direction: "desc" });
+  assert.deepEqual(artistSongOrder("artist:asc"), { sort: "plays", direction: "asc" });
+  assert.deepEqual(artistSongOrder(null), { sort: "plays", direction: "asc" });
+
+  assert.equal(resolveLibrarySection(undefined), "tracks");
+  assert.equal(resolveLibrarySection("home"), "home");
+});
+
 test("Favorites remembers order and layout across filters without overriding links or other users", async () => {
   const { favoriteListParams, rememberLibraryChoice } =
     await import("../../frontend/src/utils/libraryViewQuery.ts");

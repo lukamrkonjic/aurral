@@ -43,7 +43,7 @@ const SORTS = [
   { value: "released", label: "Release date" },
 ] satisfies SelectOption<string>[];
 
-const ARTIST_SORTS = SORTS.filter((sort) => sort.value !== "artist");
+export const ARTIST_SORTS = SORTS.filter((sort) => sort.value !== "artist");
 
 const LIBRARY_SORT_OPTIONS: Partial<Record<LibraryViewId, SelectOption<string>[]>> = {
   albums: SORTS,
@@ -58,7 +58,7 @@ export const libraryDefaultSort = (section: LibraryViewId) =>
   section === "albums" ? "newest" : "name";
 
 type LibraryChoice = "sort" | "view" | "dir";
-type LibraryChoiceSection = LibraryViewId | "favorites";
+type LibraryChoiceSection = LibraryViewId | "favorites" | "artist-songs" | "playlists";
 
 const libraryChoiceKey = (
   userId: number | null | undefined,
@@ -114,16 +114,59 @@ export const libraryStatusOptions = (
 
 const HOME_RAIL_SIZE = 20;
 export const ARTIST_TRACK_LIMIT = 5;
+const ARTIST_SONG_PAGES = 5;
 
-const artistTopTracksParams = (artistId: string) =>
-  ({
-    kind: "tracks",
-    artistId,
-    page: 1,
-    pageSize: ARTIST_TRACK_LIMIT,
-    sort: "plays",
-    availableOnly: true,
-  }) as const;
+type SortOrder = { sort: string; direction: string };
+
+export function artistSongOrder(remembered: string | null): SortOrder {
+  const [sort, direction] = remembered?.split(":") ?? [];
+  return {
+    sort: ARTIST_SORTS.find((option) => option.value === sort)?.value ?? "plays",
+    direction: direction === "desc" ? "desc" : "asc",
+  };
+}
+
+async function fetchArtistTrackPages(artistId: string, order: SortOrder, signal: AbortSignal) {
+  const load = (page: number) =>
+    fetchLibraryPage(
+      {
+        kind: "tracks",
+        artistId,
+        page,
+        pageSize: LIBRARY_PAGE_SIZE,
+        availableOnly: true,
+        ...order,
+      },
+      { signal },
+    );
+  const first = await load(1);
+  const pages = Math.min(Math.ceil(first.total / LIBRARY_PAGE_SIZE), ARTIST_SONG_PAGES);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(pages - 1, 0) }, (_, index) => load(index + 2)),
+  );
+  return [first, ...rest];
+}
+
+// The played sorts leave out songs that were never played, so those follow in name order.
+async function fetchArtistSongs(artistId: string, order: SortOrder, signal: AbortSignal) {
+  const byPlays = order.sort === "plays" || order.sort === "played";
+  const [all, played] = await Promise.all([
+    fetchArtistTrackPages(artistId, byPlays ? { ...order, sort: "name" } : order, signal),
+    byPlays ? fetchArtistTrackPages(artistId, order, signal) : [],
+  ]);
+  const ids = (pages: typeof all) => pages.flatMap((page) => page.tracks.map(({ id }) => id));
+  const playedIds = new Set(ids(played));
+  const others = ids(all).filter((id) => !playedIds.has(id));
+  return {
+    pages: [...all, ...played],
+    total: all[0]?.total ?? 0,
+    trackIds: [
+      ...new Set(
+        order.direction === "desc" ? [...others, ...playedIds] : [...playedIds, ...others],
+      ),
+    ],
+  };
+}
 
 const parseRequestedSource = (raw: string | null) => {
   const source = raw?.trim() || "";
@@ -273,7 +316,7 @@ export type LibraryViewLibrary = ReturnType<typeof normalizeLibraryPages>;
 
 export type LibraryViewData = {
   homeData?: LibraryHomeResponse;
-  artistTracks?: { total: number; trackIds: number[]; mostPlayed: boolean };
+  artistTracks?: { total: number; trackIds: number[] };
   page?: LibraryPageResponse;
   library?: LibraryViewLibrary;
   favoriteIds?: Set<string>;
@@ -281,28 +324,21 @@ export type LibraryViewData = {
 
 async function fetchLibraryArtistView(
   artistId: string,
+  order: SortOrder,
   signal: AbortSignal,
 ): Promise<LibraryViewData> {
-  const pageSize = LIBRARY_PAGE_SIZE;
-  const pages = await Promise.all([
-    fetchLibraryPage({ kind: "albums", artistId, page: 1, pageSize }, { signal }),
+  const [albums, songs] = await Promise.all([
     fetchLibraryPage(
-      { kind: "tracks", artistId, page: 1, pageSize, availableOnly: true },
+      { kind: "albums", artistId, page: 1, pageSize: LIBRARY_PAGE_SIZE },
       { signal },
     ),
-    fetchLibraryPage(artistTopTracksParams(artistId), { signal }),
+    fetchArtistSongs(artistId, order, signal),
   ]);
-  const [, available, mostPlayed] = pages;
+  const pages = [albums, ...songs.pages];
   return {
     library: normalizeLibraryPages(pages),
     favoriteIds: favoriteIdsFromPages(pages),
-    artistTracks: {
-      total: available.total,
-      mostPlayed: mostPlayed.tracks.length > 0,
-      trackIds: (mostPlayed.tracks.length ? mostPlayed.tracks : available.tracks)
-        .slice(0, ARTIST_TRACK_LIMIT)
-        .map((track) => track.id),
-    },
+    artistTracks: { total: songs.total, trackIds: songs.trackIds },
   };
 }
 
@@ -324,7 +360,7 @@ type LibraryViewQueryInput = LibraryViewRequest & { preview?: boolean };
 type LibraryViewOptionsInput = LibraryViewQueryInput & { userId?: number | null };
 
 const DEFAULT_LIBRARY_LIST_VIEW = {
-  section: DEFAULT_LIBRARY_VIEW as LibraryViewId,
+  section: DEFAULT_LIBRARY_VIEW,
   pageIndex: 1,
   pageSize: LIBRARY_PAGE_SIZE,
   query: "",
@@ -339,12 +375,10 @@ function buildLibraryViewSpec(
   input: LibraryViewQueryInput,
 ): LibraryViewRequest & { preview: boolean } {
   const preview = input.preview ?? false;
-  if (input.albumId || input.artistId) {
-    return {
-      preview,
-      albumId: input.albumId || null,
-      artistId: input.albumId ? null : input.artistId || null,
-    };
+  if (input.albumId) return { preview, albumId: input.albumId, artistId: null };
+  if (input.artistId) {
+    const { sort, direction } = { ...artistSongOrder(null), ...input };
+    return { preview, albumId: null, artistId: input.artistId, sort, direction };
   }
   const { albumId: _albumId, artistId: _artistId, source, ...rest } = input;
   return {
@@ -439,7 +473,10 @@ export function libraryViewQueryOptions({ userId, ...input }: LibraryViewOptions
         if (snapshotKey) writeStaleView(snapshotKey, { kind: "home", home });
         return finishLibraryHomeView(home);
       }
-      if (view.artistId) return fetchLibraryArtistView(view.artistId, signal);
+      if (view.artistId) {
+        const { sort = "name", direction = "asc" } = view;
+        return fetchLibraryArtistView(view.artistId, { sort, direction }, signal);
+      }
       const needsGenres = !view.albumId;
       const [page, genres] = await Promise.all([
         fetchLibraryList(view, signal),

@@ -119,18 +119,17 @@ function useSongView(props: SongProps, expanded: boolean) {
   const { local, files, owned, mbid, loadingPreview, resolvedTracks } = props;
   const count = local?.trackCount ?? files.length;
   const hasPopular = Boolean(mbid && (loadingPreview || resolvedTracks.length || owned));
-  const label = local?.trackLabel ?? "Tracks";
   const view = collectionSectionView(
     owned,
     hasPopular ? "Popular" : undefined,
-    count ? label : undefined,
+    count ? "Your songs" : undefined,
   );
   const libraryTracks = useMemo(() => {
     if (!view.owned || local) return [];
     const slice = expanded ? files : files.slice(0, ARTIST_TRACK_LIMIT);
     return slice.map(ownedSong);
   }, [expanded, files, local, view.owned]);
-  return { label, count, view, libraryTracks, loading: !view.owned && loadingPreview };
+  return { count, view, libraryTracks, loading: !view.owned && loadingPreview };
 }
 
 function ExpandTracksButton({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
@@ -164,7 +163,7 @@ function ownedSectionAction({
 export function ArtistDetailsPreviewTracks(props: SongProps) {
   const { local, libraryId, files, resolvedTracks, onChange } = props;
   const [expanded, setExpanded] = useState(false);
-  const { view, label, count, libraryTracks, loading } = useSongView(props, expanded);
+  const { view, count, libraryTracks, loading } = useSongView(props, expanded);
   if (view.empty) return null;
   const toggleExpanded = () => setExpanded((current) => !current);
   const popular = expanded ? resolvedTracks : resolvedTracks.slice(0, ARTIST_TRACK_LIMIT);
@@ -174,16 +173,18 @@ export function ArtistDetailsPreviewTracks(props: SongProps) {
   );
   if (view.owned) {
     content = (
-      <>{local?.songs ?? <SongList props={props} tracks={libraryTracks} label={label} />}</>
+      <>{local?.songs ?? <SongList props={props} tracks={libraryTracks} label="Your songs" />}</>
     );
-    action = ownedSectionAction({
-      libraryId,
-      count,
-      visibleCount: local?.visibleCount ?? libraryTracks.length,
-      canExpand: files.length > ARTIST_TRACK_LIMIT,
-      expanded,
-      onToggle: toggleExpanded,
-    });
+    action = local
+      ? local.songSort
+      : ownedSectionAction({
+          libraryId,
+          count,
+          visibleCount: libraryTracks.length,
+          canExpand: files.length > ARTIST_TRACK_LIMIT,
+          expanded,
+          onToggle: toggleExpanded,
+        });
   }
   if (loading) {
     content = (
@@ -195,7 +196,7 @@ export function ArtistDetailsPreviewTracks(props: SongProps) {
   }
   return (
     <section className="artist-section artist-popular">
-      <CollectionSectionHeading {...view} onChange={onChange}>
+      <CollectionSectionHeading {...view} libraryFirst libraryCount={count} onChange={onChange}>
         {action}
       </CollectionSectionHeading>
       {content}

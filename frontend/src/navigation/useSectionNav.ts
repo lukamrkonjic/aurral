@@ -2,7 +2,7 @@ import { GUEST } from "../utils/server.ts";
 import { FAVORITE_FILTERS, favoriteFilter } from "../../../lib/favoriteFilter.ts";
 import { useMemo } from "react";
 import { useLocation } from "react-router";
-import { LIBRARY_VIEWS } from "./libraryNavConfig";
+import { DEFAULT_LIBRARY_VIEW, LIBRARY_VIEWS } from "./libraryNavConfig";
 import { DEFAULT_SHOWS_FILTER, SHOWS_FILTERS } from "./showsNavConfig";
 import { resolveSection } from "./sectionParent.ts";
 
@@ -49,15 +49,13 @@ function buildDiscoverNav(root: boolean, here: string) {
 }
 
 function buildLibraryNav(root: boolean, segment: string | undefined) {
-  const items = [
-    { id: "home", label: "Overview", path: "/library", active: segment === "" },
-    ...LIBRARY_VIEWS.map((view) => ({
-      id: view.id,
-      label: view.label,
-      path: view.path,
-      active: segment === view.id,
-    })),
-  ];
+  const shown = segment === "" ? DEFAULT_LIBRARY_VIEW : segment;
+  const items = LIBRARY_VIEWS.map((view) => ({
+    id: view.id,
+    label: view.label,
+    path: view.path,
+    active: shown === view.id,
+  }));
   return { id: "library" as const, root, title: "Library", label: "Library views", items };
 }
 

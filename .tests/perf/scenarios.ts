@@ -224,7 +224,7 @@ const pages: HttpScenario[] = [
         kind: "tracks",
         artistId,
         page: 1,
-        pageSize: 10,
+        pageSize: 100,
         sort: "plays",
         availableOnly: true,
       }),

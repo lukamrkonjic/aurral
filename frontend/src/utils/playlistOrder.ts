@@ -26,11 +26,14 @@ const DEFAULT_DIRECTION: Record<PlaylistSort, SortDirection> = {
   edited: "desc",
 };
 
-export const readPlaylistSort = (params: URLSearchParams) => {
+export const readPlaylistSort = (params: URLSearchParams, remembered: string | null = null) => {
+  const [savedSort, savedDirection] = remembered?.split(":") ?? [];
+  const inAddress = params.has("sort") || params.has("dir");
+  const requested = inAddress ? params.get("sort") : savedSort;
   const sort =
-    PLAYLIST_SORT_OPTIONS.find((option) => option.value === params.get("sort"))?.value ??
+    PLAYLIST_SORT_OPTIONS.find((option) => option.value === requested)?.value ??
     DEFAULT_PLAYLIST_SORT;
-  const dir = params.get("dir");
+  const dir = inAddress ? params.get("dir") : savedDirection;
   const direction: SortDirection = dir === "asc" || dir === "desc" ? dir : DEFAULT_DIRECTION[sort];
   return { sort, direction };
 };

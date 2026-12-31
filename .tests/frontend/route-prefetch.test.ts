@@ -148,18 +148,27 @@ test("a route counts as ready only after its page code has loaded", async (t) =>
   assert.equal(isRouteModuleLoaded("https://example.com/discover/trending"), false);
 });
 
-test("an artist page gets its playable total even with compact albums and no play history", async (t) => {
-  const { prefetchRoute, queryClient } = await setup(t, (url) => {
-    const kind = url.searchParams.get("kind");
+test("an artist page lists every song, most played first and never-played ones after", async (t) => {
+  const { requests, prefetchRoute, queryClient } = await setup(t, (url) => {
+    const { searchParams } = url;
+    const kind = searchParams.get("kind");
     if (kind === "albums") return { body: { kind, albums: [{ id: 7, trackIds: [] }], total: 1 } };
-    if (url.searchParams.get("sort") === "plays") return { body: { kind, tracks: [], total: 0 } };
-    return { body: { kind, tracks: [{ id: 8 }], total: 101 } };
+    if (searchParams.get("sort") === "plays")
+      return { body: { kind, tracks: [{ id: 9 }, { id: 8 }], total: 2 } };
+    const tracks = searchParams.get("page") === "1" ? [{ id: 6 }, { id: 8 }] : [{ id: 9 }];
+    return { body: { kind, tracks, total: 101 } };
   });
   const { libraryViewQueryOptions } = await import("../../frontend/src/utils/libraryViewQuery.ts");
 
   await prefetchRoute("/library/artist/5");
-  const view = await queryClient.fetchQuery(libraryViewQueryOptions({ artistId: "5" }));
-  assert.deepEqual(view.artistTracks, { total: 101, trackIds: [8], mostPlayed: false });
+  const prefetched = requests.length;
+  const songs = async (order = {}) =>
+    (await queryClient.fetchQuery(libraryViewQueryOptions({ artistId: "5", ...order })))
+      .artistTracks;
+  assert.deepEqual(await songs(), { total: 101, trackIds: [9, 8, 6] });
+  assert.equal(requests.length, prefetched);
+  assert.deepEqual((await songs({ sort: "plays", direction: "desc" }))?.trackIds, [6, 9, 8]);
+  assert.deepEqual((await songs({ sort: "name" }))?.trackIds, [6, 8, 9]);
 });
 
 test("an artist's library tracks prefetch filters by artist and matches the page query", async (t) => {

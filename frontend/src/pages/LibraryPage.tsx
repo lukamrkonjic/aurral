@@ -12,7 +12,6 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useNavigationType, useParams, useSearchParams, type NavigateOptions } from "react-router";
 import {
-  ChevronDown,
   Grid3X3,
   List,
   ListFilter,
@@ -35,6 +34,7 @@ import {
   type LibraryMenuItem,
 } from "../components/LibraryItemMenu";
 import { Select, type SelectOption } from "../components/Select";
+import { SearchField } from "../components/SearchField";
 import TooltipButton from "../components/TooltipButton";
 import { LibraryArtistCard } from "./library/LibraryCards";
 
@@ -82,6 +82,7 @@ import {
 import { pageSizeParams } from "../utils/pagination.ts";
 
 import { DiscoverRail } from "../components/DiscoverRail";
+import { SortMenu } from "../components/SortMenu";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 
 const LibraryPluginHomes = lazy(() => import("../components/LibraryPluginHomes"));
@@ -193,7 +194,6 @@ function resolveLibraryPageTitle(
   filterArtistName: string | undefined,
   sectionLabel: string,
 ) {
-  if (section === "home") return "Library";
   if (section === "albums" && selectedGenre) return selectedGenre;
   return filterArtistName || sectionLabel;
 }
@@ -207,7 +207,7 @@ function LibraryEmptyState({ route, filtered }: { route: LibraryRouteState; filt
     <EmptyState
       title="Your Library is empty"
       message={
-        route.section === "home" && hasPermission("accessSettings") ? (
+        hasPermission("accessSettings") ? (
           <SettingsLink to="library">Add existing music</SettingsLink>
         ) : (
           "Music appears here after a Library scan."
@@ -691,79 +691,6 @@ function LibraryFilterPanel({
   );
 }
 
-function LibraryToolbarSearch({
-  query,
-  lowerLabel,
-  onChangeQuery,
-}: {
-  query: string;
-  lowerLabel: string;
-  onChangeQuery: (value: string) => void;
-}) {
-  return (
-    <label className="native-library-search">
-      <Search aria-hidden="true" />
-      <input
-        type="search"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        value={query}
-        onChange={(event) => onChangeQuery(event.target.value)}
-        placeholder={"Search " + lowerLabel}
-        aria-label={"Search " + lowerLabel}
-        autoFocus
-      />
-      {query && (
-        <TooltipButton onClick={() => onChangeQuery("")} label="Clear search" className="btn">
-          <X aria-hidden="true" />
-        </TooltipButton>
-      )}
-    </label>
-  );
-}
-
-function LibraryToolbarSort({ route }: { route: LibraryRouteState }) {
-  const { sortMode, sortDirection, sortOptions, sectionLabel, changeSort } = route;
-  const reverse = sortDirection === "desc";
-  const current = sortOptions.find((option) => option.value === sortMode);
-  const label = "Sort " + sectionLabel.toLocaleLowerCase();
-  return (
-    <LibraryItemMenu
-      label={label}
-      align="start"
-      triggerClassName="native-library-order"
-      triggerLabel={label + " by " + current?.label + (reverse ? ", reversed" : "")}
-      triggerIcon={
-        <>
-          {current?.label}
-          <ChevronDown
-            className={reverse ? "artist-chevron--open" : undefined}
-            aria-hidden="true"
-          />
-        </>
-      }
-      items={groupMenuItems(
-        sortOptions.map((option) => ({
-          id: option.value,
-          label: option.label,
-          radio: true,
-          selected: option.value === sortMode,
-          onSelect: () => changeSort(option.value, sortDirection),
-        })),
-        [
-          {
-            id: "reverse",
-            label: "Reverse order",
-            checked: reverse,
-            onSelect: () => changeSort(sortMode, reverse ? "asc" : "desc"),
-          },
-        ],
-      )}
-    />
-  );
-}
-
 function LibraryToolbar({
   route,
   filtersVisible,
@@ -779,7 +706,13 @@ function LibraryToolbar({
   return (
     <>
       <div className="native-library-toolbar">
-        <LibraryToolbarSort route={route} />
+        <SortMenu
+          label={"Sort " + lowerLabel}
+          options={route.sortOptions}
+          sort={route.sortMode}
+          direction={route.sortDirection}
+          onChange={route.changeSort}
+        />
         <TooltipButton
           className={`native-library-icon-button${isSearchVisible ? " is-active" : ""}`}
           onClick={() => {
@@ -829,7 +762,12 @@ function LibraryToolbar({
         )}
       </div>
       {isSearchVisible && (
-        <LibraryToolbarSearch query={query} lowerLabel={lowerLabel} onChangeQuery={changeQuery} />
+        <SearchField
+          value={query}
+          label={"Search " + lowerLabel}
+          onChange={changeQuery}
+          autoFocus
+        />
       )}
     </>
   );

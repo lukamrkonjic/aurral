@@ -7,6 +7,7 @@ import { MusicCard } from "../../components/MusicCard";
 import { ReleaseCoverImage } from "../../components/ReleaseCoverImage";
 import type { CatalogPlayback } from "../../hooks/useCatalogPlayback";
 import type { LibraryAlbum, LibraryArtist } from "../../utils/libraryPageData";
+import type { LibraryPageTrack } from "./libraryShared.tsx";
 import type { LibraryActions } from "./useLibraryActions";
 
 type CardProps = {
@@ -96,13 +97,17 @@ export function libraryArtistPlayback(
   artist: LibraryArtist,
   actions: LibraryActions,
   playbackFor: CatalogPlayback,
+  songs?: LibraryPageTrack[],
 ) {
   return playbackFor({
     kind: "library-artist",
     id: artist.mbid || String(artist.id),
     name: artist.name || "Unknown artist",
     href: actions.libraryArtistPath(artist),
-    load: () => actions.loadPlayableCollection(() => actions.loadArtistTracks(artist)),
+    load: () =>
+      actions.loadPlayableCollection(async () =>
+        songs ? { tracks: songs, lookup: null } : actions.loadArtistTracks(artist),
+      ),
   });
 }
 

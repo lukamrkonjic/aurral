@@ -382,25 +382,21 @@ function artistSummary(albums: number, tracks: number) {
 }
 
 function isLocalOnlyArtistView(
-  ownedSongs: boolean,
+  local: LocalArtist | undefined,
+  songsChoice: boolean | null,
   ownedAlbums: boolean,
   ownedAppearsOn: boolean,
-  hasLocalAppearsOn: boolean,
 ) {
-  return ownedSongs && ownedAlbums && (ownedAppearsOn || !hasLocalAppearsOn);
+  const ownedSongs = songsChoice ?? Boolean(local?.trackCount);
+  return ownedSongs && ownedAlbums && (ownedAppearsOn || !local?.hasAppearsOn);
 }
 
 function useArtistView(mbid?: string, local?: LocalArtist) {
-  const [ownedSongs, setOwnedSongs] = useState(Boolean(local?.trackCount));
+  const [songsChoice, setSongsChoice] = useState<boolean | null>(null);
   const [ownedAlbums, setOwnedAlbums] = useState(Boolean(local?.albums.length));
   const [appearsOnChoice, setAppearsOnChoice] = useState<boolean | null>(null);
   const ownedAppearsOn = appearsOnChoice ?? Boolean(local);
-  const localOnly = isLocalOnlyArtistView(
-    ownedSongs,
-    ownedAlbums,
-    ownedAppearsOn,
-    Boolean(local?.hasAppearsOn),
-  );
+  const localOnly = isLocalOnlyArtistView(local, songsChoice, ownedAlbums, ownedAppearsOn);
   const catalogMbid = localOnly ? undefined : mbid;
   const routeState = useArtistRouteState();
   const details = useArtistDetails(catalogMbid, local?.name ?? routeState.artistName, {
@@ -412,8 +408,8 @@ function useArtistView(mbid?: string, local?: LocalArtist) {
   return {
     mbid,
     artistNameFromNav: routeState.artistName,
-    ownedSongs,
-    setOwnedSongs,
+    songsChoice,
+    setSongsChoice,
     ownedAlbums,
     setOwnedAlbums,
     appearsOnChoice,
@@ -611,8 +607,8 @@ function ArtistContent({
 }) {
   const {
     mbid,
-    ownedSongs,
-    setOwnedSongs,
+    songsChoice,
+    setSongsChoice,
     ownedAlbums,
     setOwnedAlbums,
     appearsOnChoice,
@@ -725,8 +721,8 @@ function ArtistContent({
         mbid={mbid}
         local={local}
         files={files}
-        owned={ownedSongs}
-        onChange={setOwnedSongs}
+        owned={songsChoice ?? true}
+        onChange={setSongsChoice}
         libraryId={libraryId}
         artistName={artistDisplayName}
         loadingPreview={preview.loadingPreview}

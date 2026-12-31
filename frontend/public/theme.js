@@ -105,12 +105,7 @@ function prefetchInitialRoute(
     }
     return;
   }
-  if (
-    routePath === "/library" ||
-    routePath === "/library/" ||
-    routePath === "/library/home" ||
-    routePath === "/library/home/"
-  ) {
+  if (routePath === "/library/home" || routePath === "/library/home/") {
     const search = new URLSearchParams(location.search);
     if (search.get("preview") === "1") return;
     const rawSource = (search.get("source") || "").trim();
