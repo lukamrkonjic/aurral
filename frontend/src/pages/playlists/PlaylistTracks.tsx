@@ -45,11 +45,8 @@ import type { PlaylistTrackRow } from "./playlistPageUtils.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { albumPath } from "../../../../lib/albumPath.ts";
 import { reorderInPlace } from "../../../../lib/reorderInPlace.ts";
-import {
-  normalizeNameKey,
-  normalizePlaylistTrackEntry,
-  reserveUniqueName,
-} from "../../utils/staticPlaylists.ts";
+import { normalizePlaylistTrackEntry } from "../../utils/staticPlaylists.ts";
+import { normalizeNameKey, reserveUniqueName } from "../../../../lib/playlistNames.ts";
 
 const playlistRoutes = staticPlaylistsClient["static-playlists"];
 const trackArtwork = playlistArtworkClient["track-artwork"][":jobId"];

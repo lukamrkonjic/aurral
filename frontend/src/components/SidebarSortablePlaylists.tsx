@@ -1,9 +1,19 @@
-import { useRef, useState, type DragEvent, type MouseEvent, type SyntheticEvent } from "react";
-import { useLocation } from "react-router";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type SyntheticEvent,
+} from "react";
+import { useLocation, useNavigate } from "react-router";
 import { useCatalogPlayback } from "../hooks/useCatalogPlayback";
 import { useTouchControls } from "../hooks/useMediaQuery";
+import { folderHref } from "../navigation/playlistPaths";
+import { folderAround, shownFolder } from "../navigation/shownFolder.ts";
+import { folderTint } from "../utils/folderTint.ts";
 import { applyCustomOrder } from "../utils/playlistOrder";
 import type { PlaylistStatus, StaticPlaylist } from "../utils/playlistStats";
 import { isOwnOrShared } from "../../../lib/playlistOwnership.ts";
@@ -12,16 +22,25 @@ import { CatalogPlaybackButton } from "./CatalogPlaybackButton";
 import { flowMenu, libraryPlaylistMenu } from "./PlaylistCard";
 import type { PlaybackControl } from "./playbackAction";
 import RouteLink from "./RouteLink";
-import { SortableList } from "./SortableList";
+import { SidebarDragList, useSidebarRowDrag, type SidebarDragState } from "./SidebarDragList";
 import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork.ts";
 import { PlaylistArtworkThumb } from "./PlaylistArtworkThumb.tsx";
 import type { SidebarMenuTarget } from "./SidebarPlaylistMenu";
 import { playlistDropFor } from "../utils/playlistDrag.ts";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import type { AddTracks } from "./LibraryItemMenu";
-
-import { SidebarFolderRow } from "./SidebarFolderRow";
-import { sidebarRows, moveToFolder, type SidebarFolder } from "../utils/sidebarFolders";
+import { SearchField } from "./SearchField";
+import { SidebarFolderRow, type SidebarFolderControls } from "./SidebarFolderRow";
+import {
+  applySidebarDrop,
+  folderPath,
+  foundRows,
+  isFolderRow,
+  openFolder,
+  rowBlocks,
+  sidebarRows,
+  type SidebarFolder,
+} from "../utils/sidebarFolders";
 
 type SidebarPlaylistEntry = {
   id: string;
@@ -32,48 +51,56 @@ type SidebarPlaylistEntry = {
   takesTracks: boolean;
 };
 
+const SONG_DROP_LABELS = { add: "Add here", move: "Move here" };
+
 type OnMenu = (target: SidebarMenuTarget) => void;
 
 function SidebarPlaylistRow({
   entry,
+  path,
   artworkUrl,
-  nested,
+  depth,
+  drag,
+  canDrag,
   iconsOnly,
   onTooltip,
   onMenu,
+  onVisit,
   addTracks,
 }: {
   addTracks: AddTracks | null;
   entry: SidebarPlaylistEntry;
+  path: string | undefined;
   artworkUrl: string;
-  nested: boolean;
+  depth: number;
+  drag: SidebarDragState;
+  canDrag: boolean;
   iconsOnly: boolean;
-  onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
+  onTooltip: ((event: SyntheticEvent<HTMLElement>) => void) | undefined;
   onMenu: OnMenu;
+  onVisit: () => void;
 }) {
   const { pathname } = useLocation();
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: entry.id,
-  });
+  const { attributes, listeners, ref, setActivatorNodeRef, className, style } = useSidebarRowDrag(
+    entry.id,
+    depth,
+    drag,
+    !canDrag,
+  );
   const link = useRef<HTMLAnchorElement>(null);
   const active = pathname === entry.link.to;
 
-  const [dropTarget, setDropTarget] = useState(false);
+  const [songDrop, setSongDrop] = useState<"add" | "move" | null>(null);
 
   function dropFor(event: DragEvent) {
-    const add = entry.takesTracks
-      ? playlistDropFor(event.dataTransfer.types, entry.id, addTracks)
+    const target = entry.takesTracks
+      ? playlistDropFor(event.dataTransfer.types, entry.id, addTracks, event.shiftKey)
       : null;
-    if (add) event.preventDefault();
-    return add;
+    if (target) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = target.moves ? "move" : "copy";
+    }
+    return target;
   }
 
   function openMenuFromMouse(event: MouseEvent) {
@@ -88,17 +115,20 @@ function SidebarPlaylistRow({
 
   return (
     <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${nested ? " sidebar-playlist--nested" : ""}${active ? " is-active" : ""}${isDragging ? " is-dragging" : ""}${dropTarget ? " is-drop-target" : ""}`}
-      onDragOver={(event) => setDropTarget(Boolean(dropFor(event)))}
+      ref={ref}
+      style={style}
+      className={`sidebar-link sidebar-link--${iconsOnly ? "icons" : "full"} sidebar-playlist${active ? " is-active" : ""}${className}${songDrop ? " is-drop-target" : ""}`}
+      onDragOver={(event) => {
+        const target = dropFor(event);
+        setSongDrop(target && (target.moves ? "move" : "add"));
+      }}
       onDragLeave={(event) => {
         const next = event.relatedTarget;
-        if (!(next instanceof Node && event.currentTarget.contains(next))) setDropTarget(false);
+        if (!(next instanceof Node && event.currentTarget.contains(next))) setSongDrop(null);
       }}
       onDrop={(event) => {
-        setDropTarget(false);
-        void dropFor(event)?.();
+        setSongDrop(null);
+        void dropFor(event)?.drop();
       }}
       onMouseEnter={onTooltip}
       onFocus={onTooltip}
@@ -118,6 +148,7 @@ function SidebarPlaylistRow({
         aria-describedby={attributes["aria-describedby"]}
         draggable={false}
         onDragStart={(event) => event.preventDefault()}
+        onClick={onVisit}
       >
         <PlaylistArtworkThumb
           sizes="2rem"
@@ -130,7 +161,7 @@ function SidebarPlaylistRow({
         ) : (
           <span className="sidebar-playlist__copy">
             <span className="sidebar-link__label">{entry.name}</span>
-            <small>{entry.kind}</small>
+            <small>{songDrop ? SONG_DROP_LABELS[songDrop] : path || entry.kind}</small>
           </span>
         )}
       </RouteLink>
@@ -143,6 +174,47 @@ function SidebarPlaylistRow({
   );
 }
 
+const SEARCH_FROM = 8;
+const HIDDEN: ReadonlySet<string> = new Set();
+
+function useOpenFolders(folders: SidebarFolder[], iconsOnly: boolean) {
+  const place = useLocation();
+  const around = folderAround(folders, place);
+  const path = useMemo(
+    () => new Set(folderPath(folders, around).map(({ name }) => name)),
+    [folders, around],
+  );
+  const [sprung, setSprung] = useState(HIDDEN);
+  const [shut, setShut] = useState<{ around: string | null; name: string } | null>(null);
+  const [held, setHeld] = useState<string | null>(null);
+  const springOpen = useCallback(
+    (name: string) => setSprung((current) => new Set(current).add(name)),
+    [],
+  );
+  useEffect(() => {
+    if (sprung.size === 0) return undefined;
+    const close = () => setSprung(HIDDEN);
+    window.addEventListener("dragend", close);
+    return () => window.removeEventListener("dragend", close);
+  }, [sprung]);
+
+  const closed = new Set(iconsOnly ? folders.map(({ name }) => name) : []);
+  if (held !== null) closed.add(held);
+  // Someone can close the folder they are in. It opens again once they go somewhere else.
+  if (shut?.around === around && !sprung.has(shut.name)) closed.add(shut.name);
+  return {
+    path,
+    opened: new Set([...path, ...sprung]),
+    closed,
+    springOpen,
+    shut: (name: string | null) => setShut(name === null ? null : { around, name }),
+    hold: (name: string | null) => {
+      setHeld(name);
+      if (name === null) setSprung(HIDDEN);
+    },
+  };
+}
+
 export default function SidebarSortablePlaylists({
   status,
   order,
@@ -150,7 +222,8 @@ export default function SidebarSortablePlaylists({
   onTooltip,
   onReorder,
   folders,
-  onEdit,
+  canNest,
+  folderControls,
   onMenu,
 }: {
   status: PlaylistStatus;
@@ -159,15 +232,19 @@ export default function SidebarSortablePlaylists({
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
   onReorder: (ids: string[], folders?: SidebarFolder[]) => void;
   folders: SidebarFolder[];
-  onEdit: (folder: SidebarFolder) => void;
+  canNest: boolean;
+  folderControls: Omit<SidebarFolderControls, "folders" | "onSpringOpen" | "onToggle">;
   onMenu: OnMenu;
 }) {
   const touch = useTouchControls();
+  const navigate = useNavigate();
   const { onBulkAddToPlaylist } = useTrackSaveActions();
   const { artworkUrlFor } = usePlaylistArtwork();
   const playback = useCatalogPlayback();
   const playbackFor = iconsOnly || touch ? () => null : playback;
   const { user } = useAuth();
+  const shown = shownFolder(useLocation());
+  const [query, setQuery] = useState("");
   const isListed = ({ ownerUserId, members }: Pick<StaticPlaylist, "ownerUserId" | "members">) =>
     isOwnOrShared(
       user?.id,
@@ -198,64 +275,116 @@ export default function SidebarSortablePlaylists({
     order,
   );
 
-  const rows = sidebarRows(entries, iconsOnly ? [] : folders);
-  function reorder(ids: (string | number)[], from: number, to: number) {
-    const source = rows[from],
-      target = rows[to];
-    if (!source || !target || typeof source.id !== "string") return;
-    const moved =
-      source.folder === target.folder
-        ? folders
-        : moveToFolder(folders, [source.id], target.folder?.name);
-    if (typeof target.id === "number") {
-      onReorder(order, moved);
-      return;
-    }
-    const visible = ids.filter((id) => typeof id === "string");
-    const shown = new Set(visible);
-    const hidden = entries.map((entry) => entry.id).filter((id) => !shown.has(id));
-    onReorder([...visible, ...hidden], moved);
-  }
+  const { path, opened, closed, springOpen, shut, hold } = useOpenFolders(folders, iconsOnly);
+  const searchable = !iconsOnly && folders.length + entries.length >= SEARCH_FROM;
+  const searching = searchable && query.trim() !== "";
+  const rows = searching
+    ? foundRows(entries, folders, query)
+    : sidebarRows(entries, folders, { opened, closed });
+  const hrefOf = (row: (typeof rows)[number]) =>
+    isFolderRow(row) ? folderHref(row.name) : row.entry.link.to;
+
+  const controls: SidebarFolderControls = {
+    ...folderControls,
+    folders,
+    onSpringOpen: springOpen,
+    onVisit: (name) => {
+      setQuery("");
+      shut(null);
+      folderControls.onVisit(name);
+    },
+    onToggle: ({ name, open, folder }) => {
+      shut(open ? name : null);
+      if (!open) onReorder(order, openFolder(folders, name));
+      else if (!folder.collapsed)
+        onReorder(
+          order,
+          folders.map((entry) => (entry === folder ? { ...entry, collapsed: true } : entry)),
+        );
+    },
+  };
+
+  const renderRow = (row: (typeof rows)[number], drag: SidebarDragState) =>
+    isFolderRow(row) ? (
+      <SidebarFolderRow
+        key={row.id}
+        row={row}
+        active={row.name === shown}
+        around={path.has(row.name)}
+        drag={drag}
+        canDrag={canNest && !searching}
+        iconsOnly={iconsOnly}
+        onTooltip={onTooltip}
+        controls={controls}
+      />
+    ) : (
+      <SidebarPlaylistRow
+        key={row.id}
+        entry={row.entry}
+        path={row.path}
+        depth={row.depth}
+        drag={drag}
+        canDrag={!searching}
+        artworkUrl={artworkUrlFor(row.id)}
+        iconsOnly={iconsOnly}
+        onTooltip={onTooltip}
+        onMenu={onMenu}
+        onVisit={() => setQuery("")}
+        addTracks={onBulkAddToPlaylist ?? null}
+      />
+    );
+
   return (
-    <SortableList
-      ids={rows.map(({ id }) => id)}
-      titleOf={(id) => rows.find((entry) => entry.id === id)?.name ?? "Playlist"}
-      onReorder={reorder}
-    >
-      {rows.map((row) =>
-        "entry" in row ? (
-          <SidebarPlaylistRow
-            key={row.id}
-            entry={row.entry}
-            nested={!!row.folder}
-            artworkUrl={artworkUrlFor(row.id)}
-            iconsOnly={iconsOnly}
-            onTooltip={onTooltip}
-            onMenu={onMenu}
-            addTracks={onBulkAddToPlaylist ?? null}
-          />
-        ) : (
-          <SidebarFolderRow
-            key={"folder:" + row.folder.name}
-            id={row.id}
-            folder={row.folder}
-            count={row.count}
-            onToggle={() =>
-              onReorder(
-                order,
-                folders.map((f) => (f === row.folder ? { ...f, collapsed: !f.collapsed } : f)),
-              )
-            }
-            onEdit={() => onEdit(row.folder)}
-            onDelete={() =>
-              onReorder(
-                order,
-                folders.filter((f) => f !== row.folder),
-              )
-            }
-          />
-        ),
-      )}
-    </SortableList>
+    <>
+      {searchable ? (
+        <SearchField
+          className="sidebar-playlists__search"
+          label="Find a playlist or folder"
+          value={query}
+          onChange={setQuery}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setQuery("");
+            const [first] = rows;
+            if (event.key !== "Enter" || !searching || !first) return;
+            setQuery("");
+            void navigate(hrefOf(first));
+          }}
+        />
+      ) : null}
+      <div className="sidebar-playlists__list">
+        {searching && rows.length === 0 ? (
+          <p className="sidebar-playlists__none">Nothing matches “{query.trim()}”</p>
+        ) : null}
+        <SidebarDragList
+          rows={rows}
+          onDrag={(id) => {
+            const row = rows.find((entry) => entry.id === id);
+            hold(row && isFolderRow(row) ? row.name : null);
+          }}
+          onDrop={(id, drop) => {
+            const ids = entries.map((entry) => entry.id);
+            const next = applySidebarDrop(rows, id, drop, ids, folders);
+            if (next.ids !== ids) onReorder(next.ids, next.folders);
+            else if (next.folders !== folders) onReorder(order, next.folders);
+          }}
+        >
+          {(drag) =>
+            rowBlocks(rows).map((block) => {
+              const [head] = block;
+              if (!head || !isFolderRow(head)) return block.map((row) => renderRow(row, drag));
+              return (
+                <div
+                  key={head.id}
+                  className={`sidebar-block${head.open ? " is-open" : ""}`}
+                  style={folderTint(head.color)}
+                >
+                  {block.map((row) => renderRow(row, drag))}
+                </div>
+              );
+            })
+          }
+        </SidebarDragList>
+      </div>
+    </>
   );
 }

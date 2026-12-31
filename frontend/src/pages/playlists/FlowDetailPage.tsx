@@ -46,7 +46,7 @@ import type { Flow } from "../../utils/playlistStats.ts";
 import { asApiError } from "../../utils/api/core.ts";
 import { copyText } from "../../utils/shareLink.ts";
 import { routeStateOf } from "../../navigation/routeState.ts";
-import { normalizeNameKey, reserveUniqueName } from "../../utils/staticPlaylists.ts";
+import { normalizeNameKey, reserveUniqueName } from "../../../../lib/playlistNames.ts";
 import { serverUrl } from "../../utils/server.ts";
 
 const FlowEditor = lazy(() => import("./FlowEditor.tsx"));

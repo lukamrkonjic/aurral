@@ -68,9 +68,11 @@ Use the same ranking on the results page. Lead with **Top result** and **Songs**
 
 ## Artist pages
 
-Use the same artist page from Library, Discover, and Search. Start on owned tracks and releases from Library. Start on **Popular** and **Albums** from the catalog. Keep the two choices independent, with the active section name in white and the other option muted beside it. Omit switches without a second choice. Keep unmatched artists usable entirely from local files.
+Use the same artist page from Library, Discover, and Search. Start on **Your songs** wherever the listener has any, and on **Popular** otherwise. Start on owned releases from Library and on **Albums** from the catalog. Keep the two choices independent, with the active section name in white and the other option muted beside it. Omit switches without a second choice. Keep unmatched artists usable entirely from local files.
 
-The entry point only chooses the opening sections. Use the same playback, favorite, queue, playlist and management actions for a matched artist everywhere. Starting a song from the artist card, **Popular** or **Tracks** shares one artist queue. Opening the page or switching sections keeps the current song and position. Respect the listener’s permissions and keep plugin actions available in **More**.
+**Your songs** lists every playable song by the artist. Show the first ten, then **Show all**, and remember that choice and the sort for every artist. Playing a row queues the list in the order shown.
+
+The entry point only chooses the opening releases. Use the same playback, favorite, queue, playlist and management actions for a matched artist everywhere. Starting a song from the artist card, **Popular** or **Your songs** shares one artist queue. Opening the page or switching sections keeps the current song and position. Respect the listener’s permissions and keep plugin actions available in **More**.
 
 Count playable files and releases with at least one file in the hero. **Play** and **Shuffle** use the full collection, including tracks outside **Popular**. Include missing Popular tracks as labeled previews. When there are no files, the primary action is **Preview**. Keep monitoring under **More** for owned artists.
 
@@ -142,11 +144,13 @@ Keep adjacent actions the same height. Collection headers share `--native-librar
 
 **Play** and **Shuffle** include Library tracks and previews. **Play next** and **Add to queue** still use Library tracks only. Omit queue actions when there are none. **Preview** on a song temporarily interrupts the queue. A collection preview plays through its tracks in order. **Pause** pauses the current queue. In Library, browsing a few albums must never determine what a page action plays.
 
-On Library Overview, give **Recently played**, **Recently added**, **Explore**, **Most played** and **Recently released** their own album rails in that order. Skip empty rails. **Explore** samples playable albums at random. On the other rails, **Show all** carries the sort and library source into Albums without changing the listener’s saved sort. Keep mixes in Discover and playlists in Playlists.
+Library opens on **Tracks**. On its **Overview**, give **Recently played**, **Recently added**, **Explore**, **Most played** and **Recently released** their own album rails in that order. Skip empty rails. **Explore** samples playable albums at random. On the other rails, **Show all** carries the sort and library source into Albums without changing the listener’s saved sort. Keep mixes in Discover and playlists in Playlists.
 
 Use **Shuffle all** as the primary action on Overview, Albums and Tracks. Keep **Play all** and scans in **More**. Scope playback to the full selection across pages. On Albums, search and filter albums before queuing their playable tracks.
 
 Keep playlist creation to a name and optional description. Use the same dialog from the sidebar, Playlists page and queue. Put descriptions under the title in `CollectionHeader`. Keep publishing and invitations in **More** and listening history in **Edit details**.
+
+Playlist folders are the one place where a listener picks a color. Draw a folder with `FolderCover`, a mosaic of its playlists in a frame of the folder’s color, and set the color with `folderTint`, which reads the `--aurral-folder-*` tokens. A folder without a color takes the one around it, or stays neutral. Link a folder’s name to its page and show the way back with `FolderCrumbs`. The sidebar opens one branch at a time and always shows where the current page is. Every move answers with a toast that has **Undo**.
 
 Discover, Favorites, Search and the sidebar open the same synced playlist. Use the saved order, cover, playback settings and management actions. Keep the heart tied to the original catalog playlist. Syncing during playback preserves the queue, playback position, highlighted song and pause control. Stopping sync leaves an editable playlist.
 

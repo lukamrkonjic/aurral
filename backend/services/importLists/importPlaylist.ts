@@ -30,7 +30,7 @@ import {
   type NativeImportProvider,
 } from "../../../lib/importProviders.ts";
 import { playlistOperationQueue } from "../playlists/playlistOperationQueue.ts";
-import { importIdentityKey } from "../playlists/importIdentity.ts";
+import { importIdentityKey, rememberImport } from "../playlists/importIdentity.ts";
 import { playlistOperationQueue as playlistOperationJobs } from "../jobs/queues.ts";
 import { parseJobPayload } from "../jobs/queue.ts";
 import { logger } from "../logger.ts";
@@ -286,8 +286,7 @@ export async function enqueueImportedPlaylist({
       ownerUserId,
       importSource,
       browseCover,
-      ...(!importSource && { importProvider: provider }),
-      ...(!importSource && artworkUrl && { artworkUrl }),
+      ...(!importSource && { importProvider: provider, ...(artworkUrl && { artworkUrl }) }),
     },
     { dedupeKey: importDedupeKey(ownerUserId, importSource) },
   );
@@ -299,6 +298,13 @@ export async function enqueueImportedPlaylist({
       operationId: result.operationId,
     });
     return { ...result, playlistId: queuedPlaylistId, tracksQueued: 0, alreadyQueued: true };
+  }
+  if (!importSource) {
+    rememberImport(
+      ownerUserId,
+      { provider, externalId },
+      { playlistId: safePlaylistId, operationId: result.operationId },
+    );
   }
   logger.info("playlist-import", "Playlist import queued", {
     provider,

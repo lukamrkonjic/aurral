@@ -201,6 +201,7 @@ export type TrackListRow = TrackPlayback & {
   album?: TrackLinkField | null;
   menu?: MusicMenu;
   renderMenu?: (actions: MusicMenuActions) => ReactNode;
+  dragMenu?: Pick<MusicMenu, "items">;
   favorite?: FavoriteControl | null;
 };
 
@@ -1268,7 +1269,7 @@ export function TrackList(rawProps: TrackListProps) {
         {...rowRole(index, rowIndexOf)}
         aria-current={row.active ? "true" : undefined}
         {...pick.props}
-        {...playlistDragProps(!touch && !onReorder, pick.bulkMenu, row.menu)}
+        {...playlistDragProps(!touch, pick.bulkMenu, row.dragMenu ?? row.menu)}
       >
         <TrackRowCells
           row={

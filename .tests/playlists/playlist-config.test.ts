@@ -614,6 +614,28 @@ test("a saved sidebar order keeps only playlists and flows the user can see", as
   assert.equal((await save([mixes, { ...empty, name: "mixes" }])).status, 400);
   await save();
   assert.deepEqual(await (await app.request(url)).json(), { ids: [], folders: [mixes, empty] });
+
+  const inside = { ...empty, parent: "Mixes" };
+  const nested = await save([{ ...mixes, parent: null }, inside]);
+  assert.deepEqual(await nested.json(), { ids: [], folders: [mixes, inside] });
+  // An app older than subfolders sends no parent, which must not flatten the tree.
+  assert.deepEqual(await (await save([mixes, empty])).json(), {
+    ids: [],
+    folders: [mixes, inside],
+  });
+  assert.equal((await save([{ ...mixes, parent: "Later" }, inside])).status, 400);
+  const orphaned = await save([{ ...empty, parent: "Deleted" }]);
+  assert.deepEqual(await orphaned.json(), { ids: [], folders: [empty] });
+
+  const colored = { ...empty, color: "teal" };
+  assert.deepEqual(await (await save([colored])).json(), { ids: [], folders: [colored] });
+  assert.deepEqual(await (await save([empty])).json(), { ids: [], folders: [colored] });
+  assert.deepEqual(await (await save([{ ...empty, color: null }])).json(), {
+    ids: [],
+    folders: [empty],
+  });
+  assert.equal((await save([{ ...empty, color: "#ff0000" }])).status, 400);
+
   const second = signedInAs(other).route("/", api);
   assert.deepEqual(await (await second.request(url)).json(), { ids: [] });
   assert.deepEqual(await (await save([])).json(), { ids: [] });

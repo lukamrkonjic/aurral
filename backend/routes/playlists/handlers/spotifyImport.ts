@@ -12,7 +12,12 @@ import {
 } from "../../../services/spotify/spotifyClient.ts";
 import { logger, safeLogDiagnostic } from "../../../services/logger.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
-import { requirePlaylistAccess } from "./utils.ts";
+import {
+  getSpotifyImportAll,
+  startSpotifyImportAll,
+  stopSpotifyImportAll,
+} from "../../../services/importLists/spotifyImportAll.ts";
+import { importSettings, requirePlaylistAccess } from "./utils.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { errorStatus } from "../../shared/errorStatus.ts";
@@ -159,6 +164,32 @@ export default new Hono<AppEnv>()
     spotifyClient.clearPlaylistTrackCache(c.var.user.id);
     return c.json({ connected: false }, 200);
   })
+  .get("/import/spotify/all", requirePlaylistAccess, (c) =>
+    c.json({ run: getSpotifyImportAll(c.var.user.id) }, 200),
+  )
+  .post(
+    "/import/spotify/all",
+    requirePlaylistAccess,
+    validate("json", v.object({ syncIntervalHours: importSettings.syncIntervalHours })),
+    async (c) => {
+      const syncIntervalHours = Number(c.req.valid("json").syncIntervalHours ?? 0);
+      if (!Number.isFinite(syncIntervalHours) || syncIntervalHours < 0) {
+        return c.json({ error: "syncIntervalHours must be zero or greater" }, 400);
+      }
+      try {
+        const run = await startSpotifyImportAll(c.var.user.id, { syncIntervalHours });
+        return c.json({ run }, 200);
+      } catch (error) {
+        logger.warn("playlist-import", "Importing all Spotify playlists could not start", {
+          reason: safeLogDiagnostic(error),
+        });
+        return sendSpotifyError(c, error, "Failed to import your Spotify playlists");
+      }
+    },
+  )
+  .delete("/import/spotify/all", requirePlaylistAccess, (c) =>
+    c.json({ run: stopSpotifyImportAll(c.var.user.id) }, 200),
+  )
   .get("/import/spotify/playlists", requirePlaylistAccess, async (c) => {
     try {
       return c.json(await spotifyClient.listPlaylists(c.var.user.id), 200);

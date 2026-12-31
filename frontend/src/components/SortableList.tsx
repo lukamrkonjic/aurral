@@ -28,7 +28,7 @@ const keyboardCodes = {
 };
 
 // dnd-kit stops the click that ends a pointer drag from propagating but leaves its default, so a dragged link would still navigate.
-const swallowClickAfterPointerDrag = ({ activatorEvent }: DragStartEvent) => {
+export const swallowClickAfterPointerDrag = ({ activatorEvent }: DragStartEvent) => {
   if (!(activatorEvent instanceof PointerEvent)) return;
   const release = () => {
     window.removeEventListener("click", swallow, true);

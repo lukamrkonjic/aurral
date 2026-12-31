@@ -57,7 +57,8 @@ export function playlistQueue<T extends PlaylistTrack>(
   );
 }
 
-export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;
+export const formatTrackTotal = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? "track" : "tracks"}`;
 
 export function flowPlaybackCounts({
   total,

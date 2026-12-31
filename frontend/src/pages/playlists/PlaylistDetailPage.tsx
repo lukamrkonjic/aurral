@@ -18,6 +18,8 @@ import {
   Users,
 } from "../../components/icons";
 import { useShareAction } from "../../hooks/useShareAction.ts";
+import { FolderCrumbs } from "../../components/FolderCrumbs";
+import { usePlaylistPath } from "../../hooks/usePlaylistFolders.tsx";
 import { PlaylistHeader } from "./components/PlaylistHeader";
 import { CatalogFavoriteButton } from "../../components/CatalogFavoriteButton";
 import { playlistPlaybackSource } from "../../utils/audioQueue";
@@ -685,6 +687,11 @@ function useSharePlaylist(playlist: StaticPlaylist) {
     : [];
 }
 
+function PlaylistCrumbs({ playlistId }: { playlistId: string }) {
+  const folders = usePlaylistPath(playlistId);
+  return folders.length > 0 ? <FolderCrumbs path={folders} /> : null;
+}
+
 function PlaylistDetail({
   playlist,
   playlistTracks,
@@ -907,6 +914,7 @@ function PlaylistDetail({
 
   return (
     <CollectionPage tintSrc={artworkUrl} className="playlist-page">
+      <PlaylistCrumbs playlistId={playlist.id} />
       <PlaylistHeader
         cover={
           <PlaylistDetailCover

@@ -1,15 +1,17 @@
 import { useState } from "react";
-import { LibraryItemMenu } from "./LibraryItemMenu";
+import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import { Pencil, Trash2 } from "./icons";
 import { ConfirmModal } from "./ConfirmModal";
 import type { SidebarFolder } from "../utils/sidebarFolders";
 
 export function FolderActions({
   folder,
+  items,
   onEdit,
   onDelete,
 }: {
   folder: SidebarFolder;
+  items: LibraryMenuItem[];
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -27,6 +29,7 @@ export function FolderActions({
             closeBeforeSelect: true,
             onSelect: onEdit,
           },
+          ...items,
           {
             id: "delete",
             label: "Delete folder…",
@@ -40,7 +43,7 @@ export function FolderActions({
       <ConfirmModal
         open={confirming}
         title="Delete folder?"
-        body={`Delete “${folder.name}”? All playlists and Flows will be kept outside the folder.`}
+        body={`Delete “${folder.name}”? Everything inside is kept and moves ${folder.parent ? `to “${folder.parent}”` : "out of the folder"}.`}
         confirmLabel="Delete folder"
         busyLabel="Deleting"
         onCancel={() => setConfirming(false)}

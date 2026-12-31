@@ -1,8 +1,10 @@
 import { lazy, Suspense, useState, type SyntheticEvent } from "react";
 import { useLocation } from "react-router";
 import { usePlaylistFolders } from "../hooks/usePlaylistFolders.tsx";
+import { PLAYLISTS_PATH } from "../navigation/playlistPaths";
+import { shownFolder } from "../navigation/shownFolder.ts";
 import RouteLink from "./RouteLink";
-import { LibraryItemMenu } from "./LibraryItemMenu";
+import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import { ChevronRight, ListMusic, Plus, RotateCcw } from "./icons";
 import TooltipButton from "./TooltipButton";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
@@ -20,12 +22,48 @@ type SidebarPlaylistsProps = {
   onTooltip?: (event: SyntheticEvent<HTMLElement>) => void;
 };
 
+function CreateMenu({ items, onCreate }: { items: LibraryMenuItem[]; onCreate: () => void }) {
+  return items.length > 1 ? (
+    <LibraryItemMenu
+      label="Playlist"
+      triggerLabel="New playlist"
+      triggerClassName="btn btn-ghost btn-icon sidebar-playlists__create"
+      triggerIcon={<Plus aria-hidden="true" />}
+      contextMenu={false}
+      menuLabel="Create playlist"
+      items={items}
+    />
+  ) : (
+    <TooltipButton
+      label="New playlist"
+      className="btn btn-ghost btn-icon sidebar-playlists__create"
+      onClick={onCreate}
+    >
+      <Plus aria-hidden="true" />
+    </TooltipButton>
+  );
+}
+
 function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProps) {
-  const active = useLocation().pathname === "/library/playlists";
-  const { order, folders, isLoading, saveOrder, moveItem, editFolder, createItems, editor } =
-    usePlaylistFolders(status);
+  const location = useLocation();
+  const active = location.pathname === PLAYLISTS_PATH && shownFolder(location) === null;
+  const {
+    order,
+    folders,
+    canNest,
+    isLoading,
+    saveOrder,
+    canGroup,
+    move,
+    moveItem,
+    folderItems,
+    editFolder,
+    removeFolder,
+    showFolder,
+    createItems,
+    editor,
+  } = usePlaylistFolders(status);
   const creation = usePlaylistCreation();
-  const createMenu = [...creation.items, ...createItems];
   const [menu, setMenu] = useState<SidebarMenuTarget | null>(null);
   return (
     <nav className="sidebar-playlists" aria-label="Your playlists">
@@ -65,45 +103,32 @@ function SidebarPlaylists({ status, iconsOnly, onTooltip }: SidebarPlaylistsProp
               ]}
             />
           ) : null}
-          {createMenu.length > 1 ? (
-            <LibraryItemMenu
-              label="Playlist"
-              triggerLabel="New playlist"
-              triggerClassName="btn btn-ghost btn-icon sidebar-playlists__create"
-              triggerIcon={<Plus aria-hidden="true" />}
-              contextMenu={false}
-              menuLabel="Create playlist"
-              items={createMenu}
-            />
-          ) : (
-            <TooltipButton
-              label="New playlist"
-              className="btn btn-ghost btn-icon sidebar-playlists__create"
-              onClick={creation.openCreate}
-            >
-              <Plus aria-hidden="true" />
-            </TooltipButton>
-          )}
+          <CreateMenu items={[...creation.items, ...createItems]} onCreate={creation.openCreate} />
         </div>
       )}
       {creation.dialog}
       {editor}
-      <div className="sidebar-playlists__list">
-        {status && !isLoading ? (
-          <Suspense fallback={null}>
-            <SidebarSortablePlaylists
-              status={status}
-              order={order}
-              folders={folders}
-              iconsOnly={iconsOnly}
-              onTooltip={onTooltip}
-              onReorder={saveOrder}
-              onEdit={editFolder}
-              onMenu={(target) => setMenu({ ...target, move: moveItem(target.id) })}
-            />
-          </Suspense>
-        ) : null}
-      </div>
+      {status && !isLoading ? (
+        <Suspense fallback={null}>
+          <SidebarSortablePlaylists
+            status={status}
+            order={order}
+            folders={folders}
+            iconsOnly={iconsOnly}
+            onTooltip={onTooltip}
+            onReorder={saveOrder}
+            canNest={canNest}
+            folderControls={{
+              items: folderItems,
+              onMove: canGroup ? move : undefined,
+              onVisit: showFolder,
+              onEdit: editFolder,
+              onDelete: removeFolder,
+            }}
+            onMenu={(target) => setMenu({ ...target, move: moveItem(target.id) })}
+          />
+        </Suspense>
+      ) : null}
       {menu && status ? (
         <Suspense fallback={null}>
           <SidebarPlaylistMenu target={menu} status={status} />

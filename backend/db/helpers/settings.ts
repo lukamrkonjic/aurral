@@ -21,16 +21,33 @@ import {
 } from "./integrationSettings.ts";
 import { getJSONSetting, getSettingsEncryptionKey, setJSONSetting } from "./rawSettings.ts";
 import { lenient } from "./storedSchemas.ts";
+import { FOLDER_COLORS } from "../../../lib/folderColors.ts";
 
 export type { StoredIntegrations } from "./integrationSettings.ts";
 
 type SettingsPlaylistWorker = ReturnType<typeof normalizePlaylistWorkerSettings>;
 
 export const playlistIds = v.pipe(v.array(v.pipe(v.string(), v.maxLength(200))), v.maxLength(5000));
+const folderName = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(80));
+
+export function everyFolderReachesTheTop(folders: { name: string; parent?: string | null }[]) {
+  const parents = new Map(folders.map(({ name, parent }) => [name, parent ?? undefined]));
+  return folders.every(({ name }) => {
+    const seen = new Set<string>();
+    for (let at: string | undefined = name; at !== undefined; at = parents.get(at)) {
+      if (seen.has(at)) return false;
+      seen.add(at);
+    }
+    return true;
+  });
+}
+
 export const playlistFolders = v.pipe(
   v.array(
     v.object({
-      name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(80)),
+      name: folderName,
+      parent: v.nullish(folderName),
+      color: v.nullish(v.picklist(FOLDER_COLORS)),
       collapsed: v.boolean(),
       ids: playlistIds,
     }),
@@ -44,6 +61,12 @@ export const playlistFolders = v.pipe(
   v.check((folders) => folders.reduce((count, folder) => count + folder.ids.length, 0) <= 5000),
 );
 type PlaylistFolders = v.InferOutput<typeof playlistFolders>;
+
+const importedPlaylists = v.record(
+  v.string(),
+  v.object({ playlistId: v.string(), operationId: v.number() }),
+);
+export type ImportedPlaylists = v.InferOutput<typeof importedPlaylists>;
 
 const flag = lenient(v.boolean());
 
@@ -99,6 +122,8 @@ interface SettingsOps {
   getUserTheme: (userId: number) => unknown;
   getUserPlaylistFolders: (userId: number) => PlaylistFolders;
   setUserPlaylistFolders: (userId: number, folders: PlaylistFolders) => void;
+  getUserImportedPlaylists: (userId: number) => ImportedPlaylists;
+  setUserImportedPlaylists: (userId: number, imported: ImportedPlaylists) => void;
   getUserPlaylistOrder: (userId: number) => string[];
   setUserPlaylistOrder: (userId: number, ids: string[]) => void;
   setUserTheme: (userId: number, theme: unknown) => void;
@@ -207,6 +232,14 @@ export const settingsOps: SettingsOps = {
 
   setUserPlaylistFolders(userId, folders) {
     setJSONSetting(`user:${userId}:playlistFolders`, folders);
+  },
+
+  getUserImportedPlaylists(userId) {
+    return getJSONSetting(`user:${userId}:importedPlaylists`, importedPlaylists) ?? {};
+  },
+
+  setUserImportedPlaylists(userId, imported) {
+    setJSONSetting(`user:${userId}:importedPlaylists`, imported);
   },
 
   getUserPlaylistOrder(userId) {

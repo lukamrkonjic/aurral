@@ -57,6 +57,7 @@ export type LibraryMenuItem = {
     target: { mode: "existing"; playlistId: string },
     addTracks?: AddTracks | null,
   ) => unknown;
+  moveToPlaylist?: (target: { mode: "existing"; playlistId: string }) => unknown;
   excludedPlaylistIds?: readonly string[] | undefined;
   onPrepare?: () => void;
   onPrepareNow?: () => void;

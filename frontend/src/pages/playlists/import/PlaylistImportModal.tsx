@@ -26,8 +26,15 @@ import { pluginImportListsQueryOptions } from "../../../queryOptions.ts";
 import { apiFetchWithin, type ApiError } from "../../../utils/api/core.ts";
 import { getApiErrorBody, getApiErrorMessage } from "../../../utils/api/errors.ts";
 import { isRecord } from "../../../../../lib/isRecord.ts";
-import { reserveUniqueName, normalizeNameKey } from "../../../utils/staticPlaylists.ts";
+import { normalizeNameKey, reserveUniqueName } from "../../../../../lib/playlistNames.ts";
 import { continueOnServer, HOSTED } from "../../../utils/server.ts";
+import {
+  SpotifyImportAllButton,
+  SpotifyImportAllOptions,
+  SpotifyImportAllStatus,
+  useSpotifyImportAll,
+} from "./SpotifyImportAll.tsx";
+import { SYNC_INTERVAL_OPTIONS } from "./syncIntervals.ts";
 
 declare global {
   interface Window {
@@ -72,14 +79,6 @@ type SpotifyTokens = {
   refreshToken: string;
   expiresIn: string | number | null | undefined;
 };
-
-const SYNC_INTERVAL_OPTIONS = [
-  { value: 0, label: "None" },
-  { value: 6, label: "Every 6 hours" },
-  { value: 12, label: "Every 12 hours" },
-  { value: 24, label: "Every 24 hours" },
-  { value: 72, label: "Every 3 days" },
-];
 
 const SPOTIFY_OAUTH_BROADCAST_CHANNEL = "aurral-spotify-oauth";
 const SPOTIFY_AUTH_REQUIRED_CODE = "SPOTIFY_AUTH_REQUIRED";
@@ -265,6 +264,7 @@ function openSpotifyOAuthPopup(oauthUrl: string) {
 }
 
 const EMPTY_PLAYLISTS: ImportPlaylist[] = [];
+const ALL_PLAYLISTS: ImportPlaylist = { id: "all", name: "All playlists" };
 
 function isSpotifyAuthRequired(error: ApiError | null | undefined) {
   return getApiErrorBody(error)?.code === SPOTIFY_AUTH_REQUIRED_CODE;
@@ -1408,6 +1408,8 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
   const [playlistNameDraft, setPlaylistNameDraft] = useState<string | null>(null);
   const [syncIntervalHours, setSyncIntervalHours] = useState(24);
   const [keepRemovedTracks, setKeepRemovedTracks] = useState(true);
+  const [allPicked, setAllPicked] = useState(false);
+  const [allSyncHours, setAllSyncHours] = useState(0);
 
   const reservedNameKeys = useMemo(
     () => new Set(existingPlaylistNames.map((name) => normalizeNameKey(name)).filter(Boolean)),
@@ -1437,6 +1439,7 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
     setPlaylistNameDraft(null);
     setSyncIntervalHours(24);
     setKeepRemovedTracks(true);
+    setAllPicked(false);
     resetLinkPreview();
   }, [resetLinkPreview]);
 
@@ -1464,6 +1467,16 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
     onClearPicked: () => setPickedPlaylist(null),
   });
 
+  const importAll = useSpotifyImportAll({
+    active: source === "spotify",
+    connected: queries.spotifyStatus.connected,
+    onEnded: useCallback(() => onImported?.(), [onImported]),
+    onError: (error) => {
+      handleSpotifyError(error);
+      showError?.(getApiErrorMessage(error, "Failed to import your Spotify playlists"));
+    },
+  });
+
   const externalImport = useMutation({
     mutationFn: (runImport: () => Promise<{ alreadyAdded: boolean }>) => runImport(),
   });
@@ -1477,9 +1490,12 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
     ) => parseResponse(staticPlaylistsClient["static-playlists"].$post({ json })),
   });
 
-  const importing = [externalImport.isPending, shareImport.isPending, fileImport.isPending].some(
-    Boolean,
-  );
+  const importing = [
+    externalImport.isPending,
+    shareImport.isPending,
+    fileImport.isPending,
+    importAll.start.isPending,
+  ].some(Boolean);
   const preview = resolveImportPreviewData({
     source,
     pluginId,
@@ -1509,6 +1525,7 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
     setSource(nextSource);
     setPlaylistQuery("");
     setPickedPlaylist(null);
+    setAllPicked(false);
     setPlaylistNameDraft(null);
     setYoutubeUrl("");
     linkPreview.reset();
@@ -1683,6 +1700,7 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
 
   const clearSelection = () => {
     setPlaylistNameDraft(null);
+    setAllPicked(false);
     if (preview.usesLinkPreview) linkPreview.reset();
     else if (source === "aurral") handleChangeShare();
     else if (source === "file") setFilePlaylist(null);
@@ -1696,6 +1714,16 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
   };
 
   const renderSelected = () => {
+    if (allPicked) {
+      return (
+        <SpotifyImportAllOptions
+          playlists={playlists}
+          syncIntervalHours={allSyncHours}
+          disabled={importing}
+          onChangeSyncInterval={setAllSyncHours}
+        />
+      );
+    }
     if (source === "aurral" && preview.sharedPlaylist) {
       return (
         <SelectedShareImportView
@@ -1802,6 +1830,16 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
             />
           </SettingsRow>
         </SettingsGroup>
+        {importAll.enabled && (playlists.length > 0 || importAll.run) ? (
+          <SpotifyImportAllStatus
+            run={importAll.run}
+            starting={importAll.start.isPending}
+            stopping={importAll.stop.isPending}
+            canStart={playlists.length > 0}
+            onOpen={() => setAllPicked(true)}
+            onStop={() => importAll.stop.mutate()}
+          />
+        ) : null}
         <SettingsGroup
           title={source === "lastfm" ? "Stations" : "Playlists"}
           note={source === "listenbrainz" ? "Weekly playlists use the latest week." : undefined}
@@ -1837,7 +1875,29 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
     );
   };
 
-  const selected = preview.selectedPlaylist;
+  const selected = allPicked ? ALL_PLAYLISTS : preview.selectedPlaylist;
+  const renderAction = () => {
+    if (allPicked) {
+      return (
+        <SpotifyImportAllButton
+          count={playlists.length}
+          importing={importing}
+          onClick={() =>
+            importAll.start.mutate(allSyncHours, { onSuccess: () => setAllPicked(false) })
+          }
+        />
+      );
+    }
+    return (
+      <ImportPaneActionButton
+        selected={Boolean(selected)}
+        importing={importing}
+        canImport={canImport}
+        importCount={importCount}
+        onClick={handleImportAction}
+      />
+    );
+  };
   const paneHeader = buildImportPaneHeader(selected, sourceLabel, clearSelection, () =>
     setView("nav"),
   );
@@ -1864,15 +1924,7 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
         closeLabel="Close import"
         onClose={onClose}
         closeDisabled={importing}
-        actions={
-          <ImportPaneActionButton
-            selected={Boolean(selected)}
-            importing={importing}
-            canImport={canImport}
-            importCount={importCount}
-            onClick={handleImportAction}
-          />
-        }
+        actions={renderAction()}
       >
         {selected ? renderSelected() : renderSource()}
       </SettingsPane>

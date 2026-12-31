@@ -80,6 +80,7 @@ interface FetchAllPagesOptions {
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 export const SPOTIFY_AUTH_REQUIRED_CODE = "SPOTIFY_AUTH_REQUIRED";
 export const SPOTIFY_RENEW_TIMEOUT_CODE = "SPOTIFY_RENEW_TIMEOUT";
+export const SPOTIFY_INCOMPLETE_PLAYLIST_CODE = "SPOTIFY_INCOMPLETE_PLAYLIST";
 const SPOTIFY_LIKED_SONGS_ID = "liked";
 const INVALID_GRANT = "invalid_grant";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
@@ -122,7 +123,7 @@ const createIncompletePlaylistError = (
       ? "Spotify did not report a playlist item total"
       : `Spotify returned ${fetchedCount} of ${reportedTotal} playlist items`;
   const error: SpotifyError = new Error(message);
-  error.code = "SPOTIFY_INCOMPLETE_PLAYLIST";
+  error.code = SPOTIFY_INCOMPLETE_PLAYLIST_CODE;
   error.statusCode = 502;
   error.playlistId = playlistId;
   error.reportedTotal = reportedTotal;

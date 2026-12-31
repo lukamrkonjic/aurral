@@ -175,6 +175,7 @@ export const queryKeys = {
   playlistArtworkRevisions: ["playlists", "artwork-revisions"],
   playlistImportPrefix: (source: string): QueryKey => ["playlists", "import", source],
   spotifyImportStatus: ["playlists", "spotify-import-status"],
+  spotifyImportAll: ["playlists", "spotify-import-all"],
   playlistImportList: (source: string, username?: MaybeText): QueryKey => [
     "playlists",
     "import",

@@ -450,6 +450,9 @@ Spotify, ListenBrainz, and Last.fm list the playlists of an account:
 | `POST`   | `/api/playlists/import/spotify/oauth/complete` | Complete Spotify OAuth                              |
 | `DELETE` | `/api/playlists/import/spotify`                | Disconnect Spotify                                  |
 | `GET`    | `/api/playlists/import/spotify/playlists`      | List Spotify playlists                              |
+| `POST`   | `/api/playlists/import/spotify/all`            | Import all Spotify playlists in the background      |
+| `GET`    | `/api/playlists/import/spotify/all`            | Progress of the import                              |
+| `DELETE` | `/api/playlists/import/spotify/all`            | Stop the import                                     |
 | `GET`    | `/api/playlists/import/listenbrainz/playlists` | List playlists for the linked ListenBrainz account  |
 | `GET`    | `/api/playlists/import/lastfm/playlists`       | List Last.fm Library, Mix, and Recommended stations |
 | `GET`    | `/api/plugins/import-lists`                    | List the plugins that import playlists from links   |

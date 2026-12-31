@@ -8,7 +8,7 @@ import { releaseDeletedUserFromPlaylists } from "../services/playlists/playlistM
 import { Hono } from "hono";
 import * as v from "valibot";
 import { userOps, dbOps, userIdentityOps } from "../db/helpers/index.ts";
-import { playlistFolders, playlistIds } from "../db/helpers/settings.ts";
+import { everyFolderReachesTheTop, playlistFolders, playlistIds } from "../db/helpers/settings.ts";
 import { hashPassword, verifyPassword } from "../services/passwordHash.ts";
 import {
   requireAuth,
@@ -456,10 +456,24 @@ export default new Hono<AppEnv>()
       );
       const body = c.req.valid("json");
       const ids = [...new Set(body.ids)].filter((id) => visible.has(id));
-      const folders = body.folders?.map((folder) => ({
-        ...folder,
-        ids: folder.ids.filter((id) => visible.delete(id)),
-      }));
+      const names = new Set(body.folders?.map(({ name }) => name));
+      const saved = new Map(
+        dbOps.getUserPlaylistFolders(user.id).map((folder) => [folder.name, folder]),
+      );
+      const folders = body.folders?.map(({ name, collapsed, ids: inside, ...sent }) => {
+        // Older apps leave these out, so a folder they save keeps its place and color.
+        const { parent, color } = { ...saved.get(name), ...sent };
+        return {
+          name,
+          ...(parent && names.has(parent) && { parent }),
+          ...(color && { color }),
+          collapsed,
+          ids: inside.filter((id) => visible.delete(id)),
+        };
+      });
+      if (folders && !everyFolderReachesTheTop(folders)) {
+        return c.json({ error: "A folder can't be inside itself" }, 400);
+      }
       dbOps.setUserPlaylistOrder(user.id, ids);
       if (folders) dbOps.setUserPlaylistFolders(user.id, folders);
       return c.json(sidebarOrder(ids, folders ?? dbOps.getUserPlaylistFolders(user.id)), 200);

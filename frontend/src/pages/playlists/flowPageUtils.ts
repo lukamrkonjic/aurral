@@ -1,5 +1,5 @@
 import { parseFlowTimestamp } from "../../utils/playlistStats";
-import { normalizeNameKey, reserveUniqueName } from "../../utils/staticPlaylists.ts";
+import { normalizeNameKey, reserveUniqueName } from "../../../../lib/playlistNames.ts";
 import type { Flow } from "../../utils/playlistStats";
 import {
   DEFAULT_FLOW_MIX,

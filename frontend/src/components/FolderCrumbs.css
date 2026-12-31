@@ -1,0 +1,48 @@
+.folder-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--aurral-font-sm);
+  font-weight: 500;
+}
+
+.folder-crumbs li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  border-radius: var(--aurral-radius-sm);
+}
+
+.folder-crumbs li + li::before {
+  content: "/" / "";
+  color: var(--aurral-text-subtle);
+}
+
+.folder-crumbs a {
+  max-width: 14rem;
+  overflow: hidden;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--aurral-radius-sm);
+  color: var(--aurral-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-crumbs li:first-child a {
+  margin-left: -0.5rem;
+}
+
+.folder-crumbs li.is-drop-into a {
+  outline: 2px solid var(--aurral-accent);
+  color: var(--aurral-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .folder-crumbs a:hover {
+    background: var(--aurral-surface-hover);
+    color: var(--aurral-text);
+  }
+}

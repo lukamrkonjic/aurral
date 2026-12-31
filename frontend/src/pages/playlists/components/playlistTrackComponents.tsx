@@ -626,6 +626,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
   isReSearching: boolean;
   trackNumber: number | undefined;
   moveTrack: ((track: T, edge: "top" | "bottom") => unknown) | undefined;
+  playlistMenuProps: PlaylistTrackMenuProps<T> | null;
   toQueueTrack: (track: T) => ReturnType<typeof normalizePlaylistQueueTrack>;
   getQueueItems: ReturnType<typeof useQueueTrackActions>;
 }) {
@@ -657,18 +658,7 @@ function buildTrackRowMenu<T extends PlaylistPanelTrack>(params: {
       }
       artistLink={navFields.artist}
       albumLink={navFields.album}
-      playlistMenuProps={buildTrackPlaylistMenuProps({
-        track,
-        playlists: props.playlists,
-        playlistsLoading: props.playlistsLoading,
-        playlistSavingKey: props.playlistSavingKey,
-        playlistMenuError: props.playlistMenuError,
-        excludedPlaylistIds: props.excludedPlaylistIds,
-        getDefaultPlaylistName: props.getDefaultPlaylistName,
-        onLoadPlaylists: props.onLoadPlaylists,
-        onAddTrackToPlaylist: props.onAddTrackToPlaylist,
-        onMoveTrackToPlaylist: props.onMoveTrackToPlaylist,
-      })}
+      playlistMenuProps={params.playlistMenuProps}
       queueItems={
         params.canPlay && !isPlaylistPreview(track)
           ? params.getQueueItems(params.toQueueTrack(track), { source: props.playbackSource })
@@ -686,6 +676,10 @@ function resolveFlowStatusElement(
   if (!showTrackStatus) return null;
   if (!isReSearching && canPlayTrack(track)) return null;
   return <FlowTrackStatus track={track} searching={isReSearching} />;
+}
+
+function trackDragMenu<T extends PlaylistPanelTrack>(menu: PlaylistTrackMenuProps<T> | null) {
+  return menu ? { dragMenu: { items: groupMenuItems(playlistMenuItems(menu)) } } : {};
 }
 
 function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
@@ -722,6 +716,18 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
   const download = shouldShowAddToLibrary(track, props.onAddTrackToLibrary)
     ? params.getDownload(track, () => props.onAddTrackToLibrary?.(track))
     : undefined;
+  const playlistMenuProps = buildTrackPlaylistMenuProps({
+    track,
+    playlists: props.playlists,
+    playlistsLoading: props.playlistsLoading,
+    playlistSavingKey: props.playlistSavingKey,
+    playlistMenuError: props.playlistMenuError,
+    excludedPlaylistIds: props.excludedPlaylistIds,
+    getDefaultPlaylistName: props.getDefaultPlaylistName,
+    onLoadPlaylists: props.onLoadPlaylists,
+    onAddTrackToPlaylist: props.onAddTrackToPlaylist,
+    onMoveTrackToPlaylist: props.onMoveTrackToPlaylist,
+  });
 
   return {
     key: track.id,
@@ -759,7 +765,9 @@ function buildPlaylistTrackRow<T extends PlaylistPanelTrack>(params: {
       props.getTrackFavoriteId || isPlaylistPreview(track) ? null : track.libraryTrackId,
     favoriteId: props.getTrackFavoriteId?.(track),
     downloadStatus: download?.status,
+    ...trackDragMenu(playlistMenuProps),
     renderMenu: buildTrackRowMenu({
+      playlistMenuProps,
       download,
       track,
       props,

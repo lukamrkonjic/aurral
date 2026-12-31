@@ -1,12 +1,28 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { isFolderColor } from "../../../lib/folderColors.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { playlistOrderQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { usersClient } from "../utils/api/clients/users.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
-import { moveToFolder, type SidebarOrder, type SidebarFolder } from "../utils/sidebarFolders";
+import {
+  deleteFolder,
+  folderBranch,
+  folderPath,
+  folderTree,
+  moveInto,
+  nextFolderColor,
+  openFolder,
+  undoMove,
+  type FolderItems,
+  type SidebarOrder,
+  type SidebarFolder,
+} from "../utils/sidebarFolders";
+import { folderHref } from "../navigation/playlistPaths";
+import { shownFolder } from "../navigation/shownFolder.ts";
 import { Folder, Plus } from "../components/icons";
 import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
@@ -18,6 +34,8 @@ const SidebarFolderEditor = lazy(() => import("../components/SidebarFolderEditor
 const isSidebarFolder = (value: unknown): value is SidebarFolder =>
   isRecord(value) &&
   typeof value.name === "string" &&
+  (value.parent == null || typeof value.parent === "string") &&
+  (value.color == null || isFolderColor(value.color)) &&
   typeof value.collapsed === "boolean" &&
   Array.isArray(value.ids) &&
   value.ids.every((id) => typeof id === "string");
@@ -73,6 +91,7 @@ function usePlaylistOrder() {
   });
 
   const canGroup = !!data && hasFeature("playlistFolders");
+  const canNest = canGroup && hasFeature("playlistSubfolders");
   const folders = canGroup ? (data.folders ?? []) : [];
   const order = data?.ids ?? [];
   const saveOrder = (ids: string[], nextFolders = folders) => {
@@ -81,59 +100,167 @@ function usePlaylistOrder() {
       showError("Your playlists are still loading. Try again in a moment.");
       return;
     }
-    mutate({ ids, ...(canGroup && { folders: nextFolders }) });
+    const saved = canNest
+      ? nextFolders.map((folder) => ({
+          ...folder,
+          parent: folder.parent ?? null,
+          color: folder.color ?? null,
+        }))
+      : nextFolders;
+    mutate({ ids, ...(canGroup && { folders: saved }) });
   };
-  return { order, folders, canGroup, isLoading, saveOrder };
+  const latest = () => queryClient.getQueryData(options.queryKey);
+  const ready = dataUpdatedAt > 0;
+  return { order, folders, canGroup, canNest, isLoading, ready, saveOrder, latest };
+}
+
+/** The folders around a playlist or Flow, from the top down. */
+export function usePlaylistPath(id: string) {
+  const { folders } = usePlaylistOrder();
+  return folderPath(folders, folders.find((folder) => folder.ids.includes(id))?.name);
+}
+
+const countOf = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function describeItems({ ids, names }: FolderItems, status: PlaylistStatus | null | undefined) {
+  const [name] = names;
+  if (name !== undefined) return `“${name}”`;
+  if (ids.length !== 1) return countOf(ids.length, "playlist");
+  const entries = [...(status?.staticPlaylists ?? []), ...(status?.flows ?? [])];
+  const entry = entries.find(({ id }) => id === ids[0]);
+  return entry ? `“${entry.name}”` : "1 playlist";
 }
 
 export function usePlaylistFolders(status: PlaylistStatus | null | undefined) {
-  const { order, folders, canGroup, isLoading, saveOrder } = usePlaylistOrder();
+  const { order, folders, canGroup, canNest, isLoading, ready, saveOrder, latest } =
+    usePlaylistOrder();
+  const { showSuccess } = useToast();
+  const navigate = useNavigate();
+  const shown = shownFolder(useLocation());
   const [draft, setDraft] = useState<SidebarFolder | null>(null);
   const saveFolders = (next: SidebarFolder[]) => saveOrder(order, next);
-  const newFolder = (label: string, ids: string[]): LibraryMenuItem => ({
+
+  const move = (items: FolderItems, target: string | null) => {
+    saveFolders(moveInto(folders, items, target));
+    if (!ready) return;
+    const what = describeItems(items, status);
+    const undo = () => {
+      const now = latest();
+      if (now) saveOrder(now.ids, undoMove(now.folders ?? [], folders, items));
+    };
+    showSuccess({
+      message: target === null ? `Moved ${what} out of folders` : `Moved ${what} to ${target}`,
+      action: { label: "Undo", onClick: undo },
+      duration: 8000,
+    });
+  };
+  const saveDraft = (next: SidebarFolder[], name: string) => {
+    saveFolders(next);
+    if (draft && draft.name === shown && name !== shown)
+      void navigate(folderHref(name), { replace: true });
+  };
+  const removeFolder = ({ name, parent }: SidebarFolder) => {
+    saveFolders(deleteFolder(folders, name));
+    if (name === shown) void navigate(folderHref(parent ?? null), { replace: true });
+  };
+  const showFolder = (name: string) => {
+    const next = openFolder(folders, name);
+    const changed = next.some(({ collapsed }, index) => collapsed !== folders[index]?.collapsed);
+    if (ready && changed) saveFolders(next);
+  };
+  const newFolder = (
+    label: string,
+    ids: string[],
+    parent: string | null = null,
+  ): LibraryMenuItem => ({
     id: "new-folder",
     label,
     icon: Folder,
     closeBeforeSelect: true,
-    onSelect: () => setDraft({ name: "", collapsed: false, ids }),
+    onSelect: () =>
+      setDraft({
+        name: "",
+        parent,
+        color: parent === null ? nextFolderColor(folders) : null,
+        collapsed: false,
+        ids,
+      }),
   });
-  const moveItem = (id: string): LibraryMenuItem | undefined => {
-    if (!canGroup) return undefined;
-    const current = folders.find((folder) => folder.ids.includes(id));
-    return {
-      id: "move",
-      label: "Move to folder",
-      icon: Folder,
-      submenuItems: [
-        { ...newFolder("New folder…", [id]), icon: Plus },
-        ...folders.map((folder) => ({
-          id: `folder-${folder.name}`,
-          label: folder.name,
-          selected: folder === current,
-          radio: true,
-          onSelect: () => saveFolders(moveToFolder(folders, [id], folder.name)),
-        })),
-        ...(current
-          ? [
-              {
-                id: "remove",
-                label: "Remove from folder",
-                separatorBefore: true,
-                onSelect: () => saveFolders(moveToFolder(folders, [id])),
-              },
-            ]
-          : []),
-      ],
-    };
+  const folderItems = (folder: SidebarFolder): LibraryMenuItem[] => {
+    if (!canNest) return [];
+    const branch = folderBranch(folders, folder.name);
+    const targets = folderTree(folders).filter((entry) => !branch.has(entry.folder.name));
+    return [
+      { ...newFolder("New folder inside…", [], folder.name), icon: Plus },
+      {
+        id: "move",
+        label: "Move to folder",
+        icon: Folder,
+        disabled: targets.length === 0 && !folder.parent,
+        submenuItems: [
+          ...targets.map(({ folder: { name }, path }) => ({
+            id: `folder-${name}`,
+            label: path,
+            selected: folder.parent === name,
+            radio: true,
+            onSelect: () => move({ ids: [], names: [folder.name] }, name),
+          })),
+          ...(folder.parent
+            ? [
+                {
+                  id: "remove",
+                  label: "Remove from folder",
+                  separatorBefore: true,
+                  onSelect: () => move({ ids: [], names: [folder.name] }, null),
+                },
+              ]
+            : []),
+        ],
+      },
+    ];
   };
+  const moveTargets = (ids: string[]): LibraryMenuItem[] => {
+    const holds = (folder: SidebarFolder, id: string) => folder.ids.includes(id);
+    return [
+      { ...newFolder("New folder…", ids), icon: Plus },
+      ...folderTree(folders).map(({ folder, path }) => ({
+        id: `folder-${folder.name}`,
+        label: path,
+        selected: ids.every((id) => holds(folder, id)),
+        radio: true,
+        onSelect: () => move({ ids, names: [] }, folder.name),
+      })),
+      ...(ids.some((id) => folders.some((folder) => holds(folder, id)))
+        ? [
+            {
+              id: "remove",
+              label: "Remove from folder",
+              separatorBefore: true,
+              onSelect: () => move({ ids, names: [] }, null),
+            },
+          ]
+        : []),
+    ];
+  };
+  const moveItem = (id: string): LibraryMenuItem | undefined =>
+    canGroup
+      ? { id: "move", label: "Move to folder", icon: Folder, submenuItems: moveTargets([id]) }
+      : undefined;
   return {
     order,
     folders,
     isLoading,
     saveOrder,
     saveFolders,
+    canGroup,
+    canNest,
+    move,
+    moveTargets,
     moveItem,
+    folderItems,
     editFolder: setDraft,
+    removeFolder,
+    showFolder,
     createItems: canGroup && status ? [newFolder("New folder", [])] : [],
     editor:
       draft && status ? (
@@ -142,7 +269,8 @@ export function usePlaylistFolders(status: PlaylistStatus | null | undefined) {
             draft={draft}
             folders={folders}
             status={status}
-            onSave={saveFolders}
+            canColor={canNest}
+            onSave={saveDraft}
             onClose={() => setDraft(null)}
           />
         </Suspense>

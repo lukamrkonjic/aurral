@@ -67,6 +67,8 @@ export const API_FEATURES = [
   "pluginPlayerControl",
   "playlistTrackAddedAt",
   "playlistFolders",
+  "playlistSubfolders",
+  "spotifyImportAll",
   "supporterKeys",
   "supporterLogo",
   "logTriageKeys",

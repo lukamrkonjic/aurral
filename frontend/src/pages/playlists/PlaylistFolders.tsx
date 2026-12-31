@@ -1,61 +1,123 @@
-import type { ReactNode } from "react";
 import { FolderActions } from "../../components/FolderActions";
-import { ChevronDown, ChevronRight, Folder } from "../../components/icons";
-import type { StaticPlaylist } from "../../utils/playlistStats.ts";
-import { playlistGroups, type SidebarFolder } from "../../utils/sidebarFolders";
-import "./PlaylistFolders.css";
+import { FolderCover } from "../../components/FolderCover";
+import { FolderCrumbs } from "../../components/FolderCrumbs";
+import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import RouteLink from "../../components/RouteLink";
+import { Plus } from "../../components/icons";
+import { folderDragProps, useFolderDrop } from "../../hooks/useFolderDrop.ts";
+import { useTouchControls } from "../../hooks/useMediaQuery";
+import { folderHref } from "../../navigation/playlistPaths";
+import { folderTint } from "../../utils/folderTint.ts";
+import {
+  folderPath,
+  folderSummary,
+  type FolderItems,
+  type PlaylistGroup,
+  type SidebarFolder,
+} from "../../utils/sidebarFolders";
 
-export function PlaylistFolders({
-  playlists,
-  folders,
-  grid,
-  onSave,
-  onEdit,
-}: {
-  playlists: StaticPlaylist[];
+export type FolderControls = {
   folders: SidebarFolder[];
-  grid: (playlists: StaticPlaylist[], label: string) => ReactNode;
-  onSave: (folders: SidebarFolder[]) => void;
+  params: URLSearchParams;
+  canNest: boolean;
+  items: (folder: SidebarFolder) => LibraryMenuItem[];
+  onMove: (items: FolderItems, target: string | null) => void;
   onEdit: (folder: SidebarFolder) => void;
+  onDelete: (folder: SidebarFolder) => void;
+};
+
+function describeGroup<T>(group: PlaylistGroup<T>) {
+  const { length } = group.groups;
+  const inner = length > 0 && (length === 1 ? "1 folder" : `${length} folders`);
+  return [inner, folderSummary(group)].filter(Boolean).join(" · ");
+}
+
+export function FolderTile<T>({
+  group,
+  path,
+  controls,
+}: {
+  group: PlaylistGroup<T>;
+  path: string;
+  controls: FolderControls;
 }) {
-  const { groups, loose } = playlistGroups(playlists, folders);
+  const { folder, color, covers } = group;
+  const { folders, params, canNest, items, onMove, onEdit, onDelete } = controls;
+  const touch = useTouchControls();
+  const { over, dropProps } = useFolderDrop(folders, folder.name, onMove);
   return (
-    <div className="playlist-folders">
-      {groups.map(({ folder, items }) => {
-        const Chevron = folder.collapsed ? ChevronRight : ChevronDown;
-        const toggled = { ...folder, collapsed: !folder.collapsed };
-        return (
-          <section key={folder.name}>
-            <div className="playlist-folders__row" data-library-menu-target>
-              <h2>
-                <button
-                  type="button"
-                  className="playlist-folders__heading"
-                  aria-expanded={!folder.collapsed}
-                  onClick={() => onSave(folders.map((f) => (f === folder ? toggled : f)))}
-                >
-                  <Chevron aria-hidden="true" />
-                  <Folder aria-hidden="true" />
-                  <span>{folder.name}</span>
-                  <small>{items.length}</small>
-                </button>
-              </h2>
-              <FolderActions
-                folder={folder}
-                onEdit={() => onEdit(folder)}
-                onDelete={() => onSave(folders.filter((f) => f !== folder))}
-              />
-            </div>
-            {!folder.collapsed && items.length > 0 ? grid(items, folder.name) : null}
-            {!folder.collapsed && items.length === 0 ? (
-              <button type="button" className="btn btn-ghost" onClick={() => onEdit(folder)}>
-                Add playlists
-              </button>
-            ) : null}
-          </section>
-        );
-      })}
-      {loose.length > 0 ? grid(loose, "Playlists") : null}
-    </div>
+    <article
+      className={`folder-tile${over ? " is-drop-into" : ""}`}
+      style={folderTint(color)}
+      data-library-menu-target
+      {...dropProps}
+      {...folderDragProps(canNest && !touch, { ids: [], names: [folder.name] }, folder.name)}
+    >
+      <FolderCover covers={covers} color={color} sizes="2rem" className="folder-tile__cover" />
+      <div className="folder-tile__copy">
+        <RouteLink
+          to={folderHref(folder.name, params)}
+          className="card-link folder-tile__name"
+          aria-label={`Open ${folder.name}`}
+        >
+          {folder.name}
+        </RouteLink>
+        <small>{path || describeGroup(group)}</small>
+      </div>
+      <FolderActions
+        folder={folder}
+        items={items(folder)}
+        onEdit={() => onEdit(folder)}
+        onDelete={() => onDelete(folder)}
+      />
+    </article>
+  );
+}
+
+export function FolderHeader<T>({
+  group,
+  controls,
+  createItems,
+}: {
+  group: PlaylistGroup<T>;
+  controls: FolderControls;
+  createItems: LibraryMenuItem[];
+}) {
+  const { folder, color, covers } = group;
+  const { folders, params, onMove, items, onEdit, onDelete } = controls;
+  return (
+    <header className="folder-header">
+      <FolderCrumbs
+        path={folderPath(folders, folder.parent)}
+        folders={folders}
+        params={params}
+        onMove={onMove}
+      />
+      <div className="folder-header__row" data-library-menu-target>
+        <FolderCover covers={covers} color={color} sizes="3rem" className="folder-header__cover" />
+        <div className="folder-header__copy">
+          <h1 className="page-title">{folder.name}</h1>
+          <p>{describeGroup(group)}</p>
+        </div>
+        <div className="native-library-header-actions">
+          <LibraryItemMenu
+            label={folder.name}
+            triggerLabel={`Add to ${folder.name}`}
+            triggerText="Add"
+            triggerIcon={<Plus aria-hidden="true" />}
+            triggerClassName="btn btn-secondary"
+            menuLabel={`Add to ${folder.name}`}
+            contextMenu={false}
+            items={createItems}
+          />
+          <FolderActions
+            folder={folder}
+            items={items(folder)}
+            onEdit={() => onEdit(folder)}
+            onDelete={() => onDelete(folder)}
+          />
+        </div>
+      </div>
+    </header>
   );
 }
