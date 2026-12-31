@@ -12,7 +12,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 2549,
+    "bytes": 2691,
     "scans": [
       "users"
     ]
@@ -335,7 +335,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 130564,
+    "bytes": 130565,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -1048,7 +1048,7 @@
       "cold": 2,
       "warm": 2
     },
-    "bytes": 1318,
+    "bytes": 1360,
     "scans": [
       "flows",
       "playlists"
@@ -1106,7 +1106,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 1231,
+    "bytes": 1273,
     "scans": []
   },
   "listening history": {
@@ -1159,6 +1159,47 @@
       "users"
     ]
   },
+  "duplicate songs": {
+    "queries": {
+      "cold": 10,
+      "warm": 10
+    },
+    "rows": {
+      "cold": 6,
+      "warm": 6
+    },
+    "sorts": {
+      "cold": 4,
+      "warm": 4
+    },
+    "fullScans": {
+      "cold": 2,
+      "warm": 2
+    },
+    "bytes": 154,
+    "scans": [
+      "library_file_operation_items",
+      "library_file_operations"
+    ]
+  },
+  "song fixer": {
+    "queries": {
+      "cold": 6,
+      "warm": 6
+    },
+    "rows": {
+      "cold": 9543,
+      "warm": 9543
+    },
+    "fullScans": {
+      "cold": 1,
+      "warm": 1
+    },
+    "bytes": 117,
+    "scans": [
+      "library_file_operations"
+    ]
+  },
   "low-bitrate songs": {
     "queries": {
       "cold": 20,
@@ -1185,22 +1226,6 @@
       "warm": 2
     },
     "bytes": 60,
-    "scans": []
-  },
-  "duplicate songs": {
-    "queries": {
-      "cold": 10,
-      "warm": 10
-    },
-    "bytes": 154,
-    "scans": []
-  },
-  "song fixer and low-bitrate songs": {
-    "queries": {
-      "cold": 12,
-      "warm": 12
-    },
-    "bytes": 161,
     "scans": []
   },
   "friend library settings": {
@@ -1364,7 +1389,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 43903,
+    "bytes": 43901,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -1386,7 +1411,7 @@
       "cold": 3,
       "warm": 3
     },
-    "bytes": 147682,
+    "bytes": 147676,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -1404,7 +1429,7 @@
       "cold": 8,
       "warm": 8
     },
-    "bytes": 4288,
+    "bytes": 4286,
     "scans": []
   },
   "subsonic getAlbum": {
@@ -1420,7 +1445,7 @@
       "cold": 7,
       "warm": 7
     },
-    "bytes": 10444,
+    "bytes": 10442,
     "scans": []
   },
   "subsonic getAlbumInfo2": {
@@ -1432,7 +1457,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 697,
+    "bytes": 695,
     "scans": []
   },
   "subsonic getScanStatus": {
@@ -1444,7 +1469,7 @@
       "cold": 4,
       "warm": 3
     },
-    "bytes": 165,
+    "bytes": 163,
     "scans": []
   },
   "subsonic search3": {
@@ -1464,7 +1489,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 45600,
+    "bytes": 45598,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -1486,7 +1511,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 321497,
+    "bytes": 321495,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -1504,8 +1529,8 @@
       "cold": 7,
       "warm": 7
     },
-    "firstBytes": 45314,
-    "bytes": 45742,
+    "firstBytes": 45312,
+    "bytes": 45740,
     "scans": []
   },
   "subsonic getGenres": {
@@ -1521,7 +1546,7 @@
       "cold": 6,
       "warm": 0
     },
-    "bytes": 773,
+    "bytes": 771,
     "scans": []
   },
   "subsonic getSongsByGenre": {
@@ -1537,7 +1562,7 @@
       "cold": 7,
       "warm": 7
     },
-    "bytes": 95042,
+    "bytes": 95040,
     "scans": []
   },
   "subsonic playlists": {
@@ -1553,7 +1578,7 @@
       "cold": 9,
       "warm": 9
     },
-    "bytes": 424800,
+    "bytes": 424796,
     "scans": []
   },
   "album Re-search eligibility": {
@@ -1681,8 +1706,8 @@
       "cold": 33,
       "warm": 14
     },
-    "firstBytes": 46585,
-    "bytes": 46259,
+    "firstBytes": 46583,
+    "bytes": 46257,
     "scans": []
   },
   "discover recently added albums": {
@@ -2606,8 +2631,8 @@
       "warm": 12
     },
     "rows": {
-      "cold": 470,
-      "warm": 438
+      "cold": 495,
+      "warm": 483
     },
     "sorts": {
       "cold": 10,
@@ -2617,8 +2642,8 @@
       "cold": 1,
       "warm": 1
     },
-    "firstBytes": 49773,
-    "bytes": 49805,
+    "firstBytes": 49799,
+    "bytes": 49812,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -2782,7 +2807,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 9378214,
+    "bytes": 9675574,
     "scans": []
   },
   "activity queue search": {
@@ -2911,7 +2936,7 @@
       "cold": 7,
       "warm": 7
     },
-    "bytes": 1049,
+    "bytes": 1047,
     "scans": []
   },
   "subsonic getTopSongs": {
@@ -2927,7 +2952,7 @@
       "cold": 9,
       "warm": 9
     },
-    "bytes": 47311,
+    "bytes": 47309,
     "scans": []
   },
   "subsonic getPlayQueue, 100 tracks": {
@@ -2943,7 +2968,7 @@
       "cold": 700,
       "warm": 700
     },
-    "bytes": 94515,
+    "bytes": 94513,
     "scans": []
   },
   "subsonic folder browse": {
@@ -2963,7 +2988,7 @@
       "cold": 1,
       "warm": 1
     },
-    "bytes": 29793,
+    "bytes": 29787,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -2985,7 +3010,7 @@
       "cold": 2,
       "warm": 2
     },
-    "bytes": 475278,
+    "bytes": 475276,
     "scans": [
       "library_rollup_dirty"
     ]
@@ -3007,7 +3032,7 @@
       "cold": 4,
       "warm": 4
     },
-    "bytes": 96104,
+    "bytes": 96100,
     "scans": [
       "library_albums",
       "library_rollup_dirty"
@@ -3034,8 +3059,8 @@
       "cold": 1,
       "warm": 0
     },
-    "firstBytes": 22958,
-    "bytes": 23007,
+    "firstBytes": 22956,
+    "bytes": 23005,
     "scans": [
       "library_scan_runs"
     ]
@@ -3120,7 +3145,7 @@
       "cold": 7,
       "warm": 7
     },
-    "bytes": 120,
+    "bytes": 118,
     "scans": []
   },
   "favorite 50 tracks": {
