@@ -39,7 +39,7 @@ const SONGS = [
     genre: "Pop",
   },
   { artist: "Night Drive", title: "Highway", album: "Roads", date: "2020", genre: "Rock" },
-  { artist: "Night Drive", title: "Highway (Live)", album: "Stage", date: "2021", genre: "Rock" },
+  { artist: "Night Drive", title: "Highway (Live)", album: "Stage", date: "0000", genre: "Rock" },
   { artist: "Night Drive", title: "Sunset", album: "Roads", date: "2020", genre: "Rock" },
   { artist: "Gone Artist", title: "Gone Song", album: "Gone", date: "1999", genre: "Rock" },
 ];
@@ -210,7 +210,10 @@ test("searches the library and only lists songs with a file", async () => {
   assert.match(await ok("search_library", { genre: "Rock" }), /of 3\./);
   assert.match(await ok("search_library", { kind: "genres" }), /^Rock · 3 songs$/m);
   assert.match(await ok("search_library", { kind: "artists" }), /\] Night Drive/);
-  assert.match(await ok("search_library", { kind: "albums" }), /\] Roads — Night Drive · 2020/);
+  const albums = await ok("search_library", { kind: "albums" });
+  assert.match(albums, /\] Roads — Night Drive · 2020/);
+  assert.match(albums, /\] Stage — Night Drive · 1 songs/);
+  assert.match(await ok("search_library", { query: "live" }), /Night Drive · Stage · 0:00/);
   assert.match(await ok("search_library", { sort: "most_played" }), /^songs 1-1 of 1\.\n.*Sunset/);
   await fails("search_library", { limit: 501 }, /from 1 to 500/);
   await fails("search_library", { sort: "loudest" }, /must be one of/);

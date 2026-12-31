@@ -67,6 +67,12 @@ const genresOf = (item: Record<string, unknown>) =>
 
 const byId = (value: unknown) => new Map(asRecords(value).map((item) => [asNumber(item.id), item]));
 
+/** Files without a known date are often tagged "0000". */
+function releaseYear(album: Record<string, unknown> | undefined) {
+  const year = asText(album?.releaseDate).slice(0, 4);
+  return Number(year) > 0 ? year : "";
+}
+
 function readSongs(page: Record<string, unknown>): Song[] {
   const albums = byId(page.albums);
   const artists = byId(page.artists);
@@ -78,7 +84,7 @@ function readSongs(page: Record<string, unknown>): Song[] {
       title: asText(track.title),
       artist: asText(track.artistName) || asText(artists.get(asNumber(album?.artistId))?.name),
       album: asText(album?.title),
-      year: asText(album?.releaseDate).slice(0, 4),
+      year: releaseYear(album),
       durationMs: files.map((file) => asNumber(file.durationMs)).find(Boolean) ?? null,
       genres: genresOf(track),
       liked: track.userFavorite === true,
@@ -93,7 +99,7 @@ function readAlbumLines(page: Record<string, unknown>) {
     const songs = asNumber(album.availableTrackCount) ?? asNumber(album.trackCount);
     return `[${asNumber(album.id)}] ${joined(
       `${asText(album.title)} — ${artist}`,
-      asText(album.releaseDate).slice(0, 4),
+      releaseYear(album),
       songs === null ? "" : `${songs} songs`,
       genresOf(album).join(", "),
       album.userFavorite === true ? "liked" : "",
