@@ -1,0 +1,79 @@
+---
+title: Claude and other AI agents
+description: Let an AI agent search your library and organize your playlists over MCP.
+---
+
+Aurral includes an MCP server. It lets an agent such as Claude search your Library, read your playlists and listening history, and make or edit playlists for you.
+
+The MCP server is a small program that runs on your computer, next to the agent. It uses the [Aurral API](/api/overview/) with your API key, so it can do what your account can do. You do not need to change your Aurral server.
+
+It is separate from the server at `/api/mcp`, which agents use to [build plugins](/admin/plugins/).
+
+## Requirements
+
+- [Node.js](https://nodejs.org/) 22.18 or newer on the computer that runs the agent
+- A network connection from that computer to Aurral
+- An Aurral account with access to playlists
+
+## Set up the MCP server
+
+1. Get the code. You only need the `mcp` and `lib` folders, and there is nothing to install:
+
+   ```bash
+   git clone --filter=blob:none --sparse https://github.com/lukamrkonjic/aurral.git aurral-mcp
+   git -C aurral-mcp sparse-checkout set mcp lib
+   ```
+
+2. Create `.aurral-mcp/settings.json` in your home folder:
+
+   ```json
+   {
+     "url": "http://nas:3001",
+     "apiKey": "PASTE_YOUR_KEY_HERE"
+   }
+   ```
+
+3. In Aurral, open **Settings > Profile > Security & access** and copy your API key into the file. Do not paste the key in a chat.
+
+4. Add the server to your agent. For Claude Code:
+
+   ```bash
+   claude mcp add --scope user aurral -- node /path/to/aurral-mcp/mcp/server.ts
+   ```
+
+   For the Claude desktop app, add it to `mcpServers` in `claude_desktop_config.json`, and restart the app:
+
+   ```json
+   {
+     "mcpServers": {
+       "aurral": {
+         "command": "node",
+         "args": ["/path/to/aurral-mcp/mcp/server.ts"]
+       }
+     }
+   }
+   ```
+
+To update the server, run `git -C aurral-mcp pull` and start a new chat.
+
+You can set `AURRAL_URL` and `AURRAL_API_KEY` in the environment instead of using the file. To keep the file somewhere else, set `AURRAL_MCP_SETTINGS` to its path.
+
+## What the agent can do
+
+| Tool                                                          | Purpose                                                     |
+| ------------------------------------------------------------- | ----------------------------------------------------------- |
+| `search_library`                                              | Search or browse songs, albums, artists, genres and likes   |
+| `match_songs`                                                 | Find many songs by artist and title at once                 |
+| `listening_history`                                           | Read your plays                                             |
+| `list_playlists`, `get_playlist`                              | Read playlists, also by the day that songs were added       |
+| `create_playlist`, `add_to_playlist`                          | Make and extend playlists with songs from your Library      |
+| `remove_from_playlist`, `reorder_playlist`, `update_playlist` | Edit playlists, their names and their descriptions          |
+| `delete_playlist`                                             | Delete a playlist. It needs both the playlist's ID and name |
+| `set_liked`                                                   | Like and unlike songs                                       |
+| `set_playlist_cover`                                          | Draw a new playlist cover                                   |
+
+No tool deletes song files. The agent only adds songs that you already have, unless you ask it to download songs.
+
+## Keep your key safe
+
+Your API key has no read-only mode. Anyone who has it can use Aurral as you. If the key leaks, rotate it in **Settings > Profile > Security & access** and copy the new key into the settings file. The server reads the file for every request, so you do not need to restart the agent.

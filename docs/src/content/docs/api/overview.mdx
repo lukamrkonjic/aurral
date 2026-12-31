@@ -8,6 +8,8 @@ Aurral has two HTTP APIs:
 - The **JSON API** under `/api`. The web app uses it. You can also use it for scripts, dashboards, and homepage widgets.
 - The **Subsonic API** under `/rest`. Music players use it.
 
+To let an AI agent use the JSON API, see [Claude and other AI agents](/integrations/mcp/).
+
 `GET /api/health/bootstrap` reports `api.version` and `api.features` without
 sign-in. The current version is 2. Each version keeps the [app API contract](/api/app-contract/) stable.
 A breaking contract change increments the version. New optional fields and

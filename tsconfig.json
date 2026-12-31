@@ -20,6 +20,7 @@
   "include": [
     "backend",
     "lib",
+    "mcp",
     "frontend/src",
     "frontend/scripts",
     "frontend/vite.config.ts",

@@ -181,6 +181,7 @@ export default defineConfig({
             { slug: "integrations/metadata" },
             { slug: "integrations/notifications" },
             { slug: "integrations/lidarr" },
+            { slug: "integrations/mcp" },
           ],
         },
         {
