@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=cc1037e6e3255a9630ec5bb88ff6dc54280005a6
+          base=6753086fe9390ac6a48fc639b527067d8fe540e4
           git merge-base --is-ancestor "$base" HEAD
           # Refuse to label a build as the original release after a schema change.
           git diff --quiet "$base" HEAD -- backend/config backend/db/rows.ts backend/docker-entrypoint.sh
@@ -77,11 +77,11 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.SOURCE_REVISION }}
-            org.opencontainers.image.version=3.5.2
+            org.opencontainers.image.version=3.5.3-nightly.20261229.1808
           build-args: |
-            APP_VERSION=3.5.2
+            APP_VERSION=3.5.3-nightly.20261229.1808
             GITHUB_REPO=${{ github.repository }}
-            RELEASE_CHANNEL=stable
+            RELEASE_CHANNEL=nightly
           cache-from: type=gha,scope=nas-amd64
           cache-to: type=gha,mode=max,scope=nas-amd64
       - name: Test with an empty, disposable configuration
@@ -101,7 +101,7 @@ jobs:
           {
             echo '### Tested NAS image'
             echo
-            echo "Commit \`$SOURCE_REVISION\` on Aurral 3.5.2 (linux/amd64)."
+            echo "Commit \`$SOURCE_REVISION\` on Aurral 3.5.3-nightly.20261229.1808 (linux/amd64)."
             echo
             echo 'Pull before scheduling downtime.'
             printf '~~~sh\nsudo docker pull %s@%s\n~~~\n' "$REPOSITORY_PATH" "$digest"
